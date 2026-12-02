@@ -64,6 +64,21 @@ test_that("s2_geog_point() can be correctly serialized", {
   ))
 })
 
+test_that("base vector operations preserve geography serialization", {
+  skip_if_serialization_unsupported()
+  g <- as_s2_geography(c("POINT (1 2)", NA, "POLYGON EMPTY"))
+  names(g) <- c("pt", "missing", "empty")
+
+  for (x in list(c(g, g), g[c(3, 1, 2)], rep(g, 2), rep_len(g, 5))) {
+    expect_wkt_serializeable(x)
+    expect_identical(names(unserialize(serialize(x, NULL))), names(x))
+  }
+
+  expect_named(c(g, g), rep(names(g), 2))
+  expect_named(g[c(3, 1, 2)], c("empty", "pt", "missing"))
+  expect_identical(attributes(c(s2_geography(), s2_geography())), attributes(s2_geography()))
+})
+
 test_that("s2_union() can be correctly serialized", {
   skip_if_serialization_unsupported()
 
