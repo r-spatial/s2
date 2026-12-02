@@ -608,6 +608,19 @@ test_that("s2_rebuild() works", {
   )
 })
 
+test_that("s2_rebuild() distinguishes full and empty polygons without edges", {
+  full <- as_s2_geography(TRUE)
+  expect_true(s2_equals(s2_rebuild(full), full))
+  expect_true(s2_is_empty(s2_rebuild("POLYGON EMPTY")))
+
+  small <- s2_geog_from_text("POLYGON ((0.01 0.01, 0.02 0.01, 0.01 0.02, 0.01 0.01))")
+  complement <- s2_difference(full, small)
+  options <- s2_options(snap = s2_snap_precision(1))
+  expect_true(s2_is_empty(s2_rebuild(small, options)))
+  expect_true(s2_equals(s2_rebuild(complement, options), full))
+  expect_true(s2_equals(s2_rebuild_agg(c(small, complement)), full))
+})
+
 test_that("real data survives the S2BooleanOperation", {
   for (continent in unique(s2::s2_data_tbl_countries$continent)) {
     # this is primarily a test of the S2BooleanOperation -> Geography constructor
