@@ -476,6 +476,60 @@ test_that("s2_buffer() works", {
   expect_near(s2_area(ply, radius = 1), 4 * pi / 2, epsilon = 0.2)
 })
 
+test_that("s2_buffer_arcs() creates a smooth geodesic buffer for points", {
+  # buffer a point by a quarter of the sphere: result is a hemisphere
+  ply <- s2_buffer_arcs("POINT (0 0)", distance = pi / 2, radius = 1)
+  expect_true(s2_dimension(ply) == 2)
+  expect_false(s2_is_collection(ply))
+  # area of a spherical cap with angular radius pi/2 is 2 * pi
+  expect_near(s2_area(ply, radius = 1), 2 * pi, epsilon = 0.001)
+
+  # a smaller error fraction produces more vertices
+  # (use a distance < pi/2 so the boundary is a small circle that
+  #  actually gets discretized into many line segments)
+  coarse <- s2_buffer_arcs("POINT (0 0)", distance = pi / 4, radius = 1,
+                           error_fraction = 0.1)
+  fine <- s2_buffer_arcs("POINT (0 0)", distance = pi / 4, radius = 1,
+                         error_fraction = 0.001)
+  expect_true(s2_num_points(fine) > s2_num_points(coarse))
+})
+
+test_that("s2_buffer_arcs() supports negative (contracting) distances", {
+  # contract a hemisphere by a quarter of the sphere
+  ply <- s2_buffer_arcs("POINT (0 0)", distance = pi / 2, radius = 1,
+                        error_fraction = 0.001)
+  contracted <- s2_buffer_arcs(ply, distance = -pi / 4, radius = 1,
+                               error_fraction = 0.001)
+  # area of a cap with angular radius pi/4
+  expect_near(s2_area(contracted, radius = 1), 2 * pi * (1 - cos(pi / 4)), epsilon = 0.01)
+})
+
+test_that("s2_buffer_arcs() supports end caps and polyline sides", {
+  buf_round <- s2_buffer_arcs("LINESTRING (0 0, 0 10)", distance = 1,
+                              radius = 180 / pi)
+  expect_true(s2_dimension(buf_round) == 2)
+
+  # flat end caps remove the semicircular ends, reducing the area
+  buf_flat <- s2_buffer_arcs("LINESTRING (0 0, 0 10)", distance = 1,
+                             radius = 180 / pi, end_cap_style = "flat")
+  expect_true(s2_area(buf_flat, radius = 180 / pi) < s2_area(buf_round, radius = 180 / pi))
+
+  # buffering only one side yields a smaller polygon than buffering both
+  buf_left <- s2_buffer_arcs("LINESTRING (0 0, 0 10)", distance = 1,
+                             radius = 180 / pi, polyline_side = "left")
+  expect_true(s2_area(buf_left, radius = 180 / pi) < s2_area(buf_round, radius = 180 / pi))
+
+  expect_error(s2_buffer_arcs("POINT (0 0)", distance = 1, end_cap_style = "bogus"))
+  expect_error(s2_buffer_arcs("POINT (0 0)", distance = 1, polyline_side = "bogus"))
+})
+
+test_that("s2_buffer_arcs() recycles arguments", {
+  # distance recycles to the length of x
+  out <- s2_buffer_arcs(c("POINT (0 0)", "POINT (0 10)"),
+                        distance = c(0.5, 1), radius = 1)
+  expect_true(s2_area(out[[1]], radius = 1) < s2_area(out[[2]], radius = 1))
+})
+
 test_that("s2_simplify() works", {
   expect_wkt_equal(
     s2_simplify("LINESTRING (0 0, 0.001 1, -0.001 2, 0 3)", tolerance = 100),
