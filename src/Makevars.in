@@ -27,4 +27,4 @@ purify: $(SHLIB)
 clean:
 	rm -f $(SHLIB) $(OBJECTS)
 
-.PHONY: clean purify
+.PHONY: all clean purify

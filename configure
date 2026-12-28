@@ -13,7 +13,10 @@ fi
 if test -z "${CMAKE}"; then
   echo "--------------------------- [ANTICONF] --------------------------------"
   echo "Configuration failed because cmake was not found."
-  echo "Install CMake with your system package manager."
+  echo "Install CMake with your system package manager:"
+  echo "  apt-get install cmake"
+  echo "  dnf install cmake"
+  echo "  brew install cmake"
   echo "------------------------------------------------------------------------"
   exit 1
 fi
@@ -107,22 +110,18 @@ else
     BREW=`command -v brew || true`
   fi
 
-  if test -z "${BREW}" || ! S2_PREFIX=`"${BREW}" --prefix s2geometry 2>/dev/null`; then
-    echo "--------------------------- [ANTICONF] --------------------------------"
-    echo "Configuration failed because Homebrew s2geometry was not found."
-    echo "Install it with: brew install s2geometry"
-    echo "Alternatively, set VCPKG_ROOT to a bootstrapped vcpkg checkout."
-    echo "------------------------------------------------------------------------"
-    exit 1
-  fi
+  for formula in s2geometry abseil openssl@3; do
+    if test -z "${BREW}" || ! prefix=$("${BREW}" --prefix "${formula}" 2>/dev/null) || test ! -d "${prefix}"; then
+      echo "Configuration failed because Homebrew ${formula} was not found."
+      echo "Install the dependencies with: brew install s2geometry abseil openssl@3"
+      echo "Alternatively, set VCPKG_ROOT to a bootstrapped vcpkg checkout."
+      exit 1
+    fi
 
-  if test -n "${CMAKE_PREFIX_PATH_VALUE}"; then
-    CMAKE_PREFIX_PATH_VALUE="${CMAKE_PREFIX_PATH_VALUE};${S2_PREFIX}"
-  else
-    CMAKE_PREFIX_PATH_VALUE="${S2_PREFIX}"
-  fi
+    CMAKE_PREFIX_PATH_VALUE="${CMAKE_PREFIX_PATH_VALUE:+${CMAKE_PREFIX_PATH_VALUE};}${prefix}"
+  done
 
-  echo "** Configuring s2geography with Homebrew s2geometry at ${S2_PREFIX}"
+  echo "** Configuring s2geography with Homebrew s2geometry, Abseil, and OpenSSL"
 fi
 
 # Build the CMake argument vector incrementally so paths and user-provided
