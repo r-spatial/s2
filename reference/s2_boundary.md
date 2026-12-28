@@ -36,6 +36,15 @@ s2_buffer_cells(
   radius = s2_earth_radius_meters()
 )
 
+s2_buffer_arcs(
+  x,
+  distance,
+  radius = s2_earth_radius_meters(),
+  error_fraction = 0.02,
+  end_cap_style = "round",
+  polyline_side = "both"
+)
+
 s2_convex_hull(x)
 
 s2_centroid_agg(x, na.rm = FALSE)
@@ -98,6 +107,22 @@ s2_point_on_surface(x, na.rm = FALSE)
   The minimum cell level used to approximate a buffer (1 - 30). Setting
   this value too high will result in unnecessarily large geographies,
   but may help improve buffers along long, narrow regions.
+
+- error_fraction:
+
+  The allowable error when buffering, expressed as a fraction of
+  `distance`. Smaller values result in more, shorter line segments to
+  approximate the circular arcs of the buffer. Defaults to 0.02.
+
+- end_cap_style:
+
+  One of `"round"` or `"flat"`, describing how the ends of buffered
+  polylines are treated.
+
+- polyline_side:
+
+  One of `"left"`, `"right"`, or `"both"`, describing which side(s) of a
+  polyline to buffer.
 
 - na.rm:
 

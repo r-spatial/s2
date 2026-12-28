@@ -76,6 +76,15 @@ return a geography vector.</p>
 <span>  radius <span class="op">=</span> <span class="fu"><a href="s2_earth_radius_meters.html">s2_earth_radius_meters</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span></span>
+<span><span class="fu">s2_buffer_arcs</span><span class="op">(</span></span>
+<span>  <span class="va">x</span>,</span>
+<span>  <span class="va">distance</span>,</span>
+<span>  radius <span class="op">=</span> <span class="fu"><a href="s2_earth_radius_meters.html">s2_earth_radius_meters</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>  error_fraction <span class="op">=</span> <span class="fl">0.02</span>,</span>
+<span>  end_cap_style <span class="op">=</span> <span class="st">"round"</span>,</span>
+<span>  polyline_side <span class="op">=</span> <span class="st">"both"</span></span>
+<span><span class="op">)</span></span>
+<span></span>
 <span><span class="fu">s2_convex_hull</span><span class="op">(</span><span class="va">x</span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu">s2_centroid_agg</span><span class="op">(</span><span class="va">x</span>, na.rm <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
@@ -134,6 +143,23 @@ the earth in meters as defined by <code><a href="s2_earth_radius_meters.html">s2
 (1 - 30). Setting this value too high will result in unnecessarily
 large geographies, but may help improve buffers along long, narrow
 regions.</p></dd>
+
+
+<dt id="arg-error-fraction">error_fraction<a class="anchor" aria-label="anchor" href="#arg-error-fraction"></a></dt>
+<dd><p>The allowable error when buffering, expressed as a
+fraction of <code>distance</code>. Smaller values result in more, shorter line
+segments to approximate the circular arcs of the buffer. Defaults to
+0.02.</p></dd>
+
+
+<dt id="arg-end-cap-style">end_cap_style<a class="anchor" aria-label="anchor" href="#arg-end-cap-style"></a></dt>
+<dd><p>One of <code>"round"</code> or <code>"flat"</code>, describing how the
+ends of buffered polylines are treated.</p></dd>
+
+
+<dt id="arg-polyline-side">polyline_side<a class="anchor" aria-label="anchor" href="#arg-polyline-side"></a></dt>
+<dd><p>One of <code>"left"</code>, <code>"right"</code>, or <code>"both"</code>, describing
+which side(s) of a polyline to buffer.</p></dd>
 
 
 <dt id="arg-na-rm">na.rm<a class="anchor" aria-label="anchor" href="#arg-na-rm"></a></dt>

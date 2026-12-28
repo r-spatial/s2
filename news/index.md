@@ -4,6 +4,16 @@
 
 CRAN release: 2026-09-28
 
+- Added
+  [`s2_buffer_arcs()`](https://r-spatial.github.io/s2/reference/s2_boundary.md)
+  to compute buffers as discretized geodesic arcs rather than following
+  S2 cell boundaries (as
+  [`s2_buffer_cells()`](https://r-spatial.github.io/s2/reference/s2_boundary.md)
+  does). The buffer radius can be positive (expand) or negative
+  (contract), and the approximation of the arcs can be controlled with
+  `error_fraction`, while `end_cap_style` and `polyline_side` control
+  the treatment of polylines.
+
 - Fix MacOS build; [\#306](https://github.com/r-spatial/s2/issues/306)
 
 - Fix Abseil usage; [\#305](https://github.com/r-spatial/s2/issues/305)

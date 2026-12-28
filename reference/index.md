@@ -42,6 +42,7 @@ Functions that operate on geography vectors and return geography vectors
   [`s2_simplify()`](https://r-spatial.github.io/s2/reference/s2_boundary.md)
   [`s2_rebuild()`](https://r-spatial.github.io/s2/reference/s2_boundary.md)
   [`s2_buffer_cells()`](https://r-spatial.github.io/s2/reference/s2_boundary.md)
+  [`s2_buffer_arcs()`](https://r-spatial.github.io/s2/reference/s2_boundary.md)
   [`s2_convex_hull()`](https://r-spatial.github.io/s2/reference/s2_boundary.md)
   [`s2_centroid_agg()`](https://r-spatial.github.io/s2/reference/s2_boundary.md)
   [`s2_coverage_union_agg()`](https://r-spatial.github.io/s2/reference/s2_boundary.md)
