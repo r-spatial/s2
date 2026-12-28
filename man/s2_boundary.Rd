@@ -13,6 +13,7 @@
 \alias{s2_simplify}
 \alias{s2_rebuild}
 \alias{s2_buffer_cells}
+\alias{s2_buffer_arcs}
 \alias{s2_convex_hull}
 \alias{s2_centroid_agg}
 \alias{s2_coverage_union_agg}
@@ -50,6 +51,15 @@ s2_buffer_cells(
   max_cells = 1000,
   min_level = -1,
   radius = s2_earth_radius_meters()
+)
+
+s2_buffer_arcs(
+  x,
+  distance,
+  radius = s2_earth_radius_meters(),
+  error_fraction = 0.02,
+  end_cap_style = "round",
+  polyline_side = "both"
 )
 
 s2_convex_hull(x)
@@ -91,6 +101,17 @@ the earth in meters as defined by \code{\link[=s2_earth_radius_meters]{s2_earth_
 (1 - 30). Setting this value too high will result in unnecessarily
 large geographies, but may help improve buffers along long, narrow
 regions.}
+
+\item{error_fraction}{The allowable error when buffering, expressed as a
+fraction of \code{distance}. Smaller values result in more, shorter line
+segments to approximate the circular arcs of the buffer. Defaults to
+0.02.}
+
+\item{end_cap_style}{One of \code{"round"} or \code{"flat"}, describing how the
+ends of buffered polylines are treated.}
+
+\item{polyline_side}{One of \code{"left"}, \code{"right"}, or \code{"both"}, describing
+which side(s) of a polyline to buffer.}
 
 \item{na.rm}{For aggregate calculations use \code{na.rm = TRUE}
 to drop missing values.}

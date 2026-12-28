@@ -72,6 +72,7 @@ export(s2_as_text)
 export(s2_boundary)
 export(s2_bounds_cap)
 export(s2_bounds_rect)
+export(s2_buffer_arcs)
 export(s2_buffer_cells)
 export(s2_cell)
 export(s2_cell_area)
@@ -195,12 +196,14 @@ export(s2_x)
 export(s2_y)
 importFrom(Rcpp,sourceCpp)
 importFrom(utils,str)
-importFrom(wk,as_wkb)
-importFrom(wk,as_wkt)
-importFrom(wk,wk_crs)
-importFrom(wk,wk_handle)
-importFrom(wk,wk_is_geodesic)
-importFrom(wk,wk_set_crs)
-importFrom(wk,wk_set_geodesic)
-importFrom(wk,wk_writer)
+importFrom(wk,
+  as_wkb,
+  as_wkt,
+  wk_crs,
+  wk_handle,
+  wk_is_geodesic,
+  wk_set_crs,
+  wk_set_geodesic,
+  wk_writer
+)
 useDynLib(s2, .registration = TRUE)

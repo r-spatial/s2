@@ -1,6 +1,9 @@
 
 #include "s2/s2shape_index_buffered_region.h"
 #include "s2/s2region_coverer.h"
+#include "s2/s2buffer_operation.h"
+#include "s2/s2builder.h"
+#include "s2/s2builderutil_s2polygon_layer.h"
 
 #include "s2-options.h"
 #include "geography-operator.h"
@@ -373,6 +376,68 @@ List cpp_s2_buffer_cells(List geog, NumericVector distance, IntegerVector maxCel
   };
 
   Op op(distance, maxCells, minLevel);
+  return op.processVector(geog);
+}
+
+// [[Rcpp::export]]
+List cpp_s2_buffer_arcs(List geog, NumericVector distance, NumericVector errorFraction,
+                        IntegerVector endCapStyle, IntegerVector polylineSide) {
+  class Op: public UnaryGeographyOperator<List, SEXP> {
+  public:
+    NumericVector distance;
+    NumericVector errorFraction;
+    IntegerVector endCapStyle;
+    IntegerVector polylineSide;
+
+    Op(NumericVector distance, NumericVector errorFraction,
+       IntegerVector endCapStyle, IntegerVector polylineSide)
+      : distance(distance), errorFraction(errorFraction),
+        endCapStyle(endCapStyle), polylineSide(polylineSide) {}
+
+    SEXP processFeature(XPtr<RGeography> feature, R_xlen_t i) {
+      if (NumericVector::is_na(this->distance[i]) ||
+          NumericVector::is_na(this->errorFraction[i])) {
+        return R_NilValue;
+      }
+
+      std::unique_ptr<S2Polygon> polygon = absl::make_unique<S2Polygon>();
+
+      s2builderutil::S2PolygonLayer::Options layer_options;
+      layer_options.set_validate(false);
+
+      S2BufferOperation::Options options;
+      options.set_buffer_radius(S1Angle::Radians(this->distance[i]));
+      options.set_error_fraction(this->errorFraction[i]);
+      options.set_end_cap_style(
+        this->endCapStyle[i] == 0
+          ? S2BufferOperation::EndCapStyle::ROUND
+          : S2BufferOperation::EndCapStyle::FLAT
+      );
+      options.set_polyline_side(
+        this->polylineSide[i] == 0
+          ? S2BufferOperation::PolylineSide::LEFT
+          : this->polylineSide[i] == 1
+            ? S2BufferOperation::PolylineSide::RIGHT
+            : S2BufferOperation::PolylineSide::BOTH
+      );
+
+      S2BufferOperation op(
+        absl::make_unique<s2builderutil::S2PolygonLayer>(polygon.get(), layer_options),
+        options
+      );
+
+      op.AddShapeIndex(feature->Index().ShapeIndex());
+
+      S2Error error;
+      if (!op.Build(&error)) {
+        throw GeographyOperatorException(error.text());
+      }
+
+      return RGeography::MakeXPtr(RGeography::MakePolygon(std::move(polygon)));
+    }
+  };
+
+  Op op(distance, errorFraction, endCapStyle, polylineSide);
   return op.processVector(geog);
 }
 
