@@ -13,6 +13,9 @@ if(R_S2_BUNDLED_DEPS)
 endif()
 
 find_package(s2 CONFIG REQUIRED)
+# Import OpenSSL here so its headers are available when generating R's flags.
+# Targets found only in the s2geography subdirectory are not visible here.
+find_package(OpenSSL REQUIRED)
 
 # Use the package-owned bundles for both s2geography and the R/C++ sources.
 # Their generated headers contain the package-specific C symbol namespaces.
