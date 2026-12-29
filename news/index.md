@@ -4,6 +4,10 @@
 
 CRAN release: 2026-09-28
 
+- Vendor s2geography, GeoArrow, and nanoarrow with independent update
+  scripts, keeping the R-specific wk constructor adapter in this
+  package.
+
 - Added
   [`s2_buffer_arcs()`](https://r-spatial.github.io/s2/reference/s2_boundary.md)
   to compute buffers as discretized geodesic arcs rather than following

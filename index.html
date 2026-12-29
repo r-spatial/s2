@@ -82,6 +82,7 @@
 <span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a><span class="fu">R</span> CMD INSTALL <span class="op">.</span></span></code></pre></div>
 <p>The Windows overlay uses Rtools MinGW rather than MSVC so that the dependency libraries use R’s C++ ABI.</p>
 <p>The vcpkg build uses an overlay triplet selected for the host architecture and builds s2geometry and its dependencies with R’s compiler and flags. Set <code>VCPKG_TARGET_TRIPLET</code> to override the automatically selected triplet. The manifest resolves all transitive dependencies required by vcpkg’s s2geometry port.</p>
+<p>Maintainers can update the vendored libraries in <code>tools/vendor/</code> using the <code>tools/vendor-*.sh</code> scripts.</p>
 </div>
 <div class="section level2">
 <h2 id="example">Example<a class="anchor" aria-label="anchor" href="#example"></a>

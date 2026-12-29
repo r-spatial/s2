@@ -72,6 +72,9 @@ compiler and flags. Set `VCPKG_TARGET_TRIPLET` to override the
 automatically selected triplet. The manifest resolves all transitive
 dependencies required by vcpkg’s s2geometry port.
 
+Maintainers can update the vendored libraries in `tools/vendor/` using
+the `tools/vendor-*.sh` scripts.
+
 ## Example
 
 The s2 package provides geometry transformers and predicates similar to
