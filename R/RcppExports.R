@@ -437,6 +437,10 @@ cpp_s2_buffer_cells <- function(geog, distance, maxCells, minLevel) {
     .Call(`_s2_cpp_s2_buffer_cells`, geog, distance, maxCells, minLevel)
 }
 
+cpp_s2_buffer_arcs <- function(geog, distance, errorFraction, endCapStyle, polylineSide) {
+    .Call(`_s2_cpp_s2_buffer_arcs`, geog, distance, errorFraction, endCapStyle, polylineSide)
+}
+
 cpp_s2_convex_hull <- function(geog) {
     .Call(`_s2_cpp_s2_convex_hull`, geog)
 }

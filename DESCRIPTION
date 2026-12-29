@@ -41,4 +41,4 @@ BugReports: https://github.com/r-spatial/s2/issues
 Depends:
     R (>= 3.0.0)
 Config/testthat/edition: 3
-Config/roxygen2/version: 8.0.0
+Config/roxygen2/version: 8.1.2

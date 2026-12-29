@@ -1322,6 +1322,21 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// cpp_s2_buffer_arcs
+List cpp_s2_buffer_arcs(List geog, NumericVector distance, NumericVector errorFraction, IntegerVector endCapStyle, IntegerVector polylineSide);
+RcppExport SEXP _s2_cpp_s2_buffer_arcs(SEXP geogSEXP, SEXP distanceSEXP, SEXP errorFractionSEXP, SEXP endCapStyleSEXP, SEXP polylineSideSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type geog(geogSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type distance(distanceSEXP);
+    Rcpp::traits::input_parameter< NumericVector >::type errorFraction(errorFractionSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type endCapStyle(endCapStyleSEXP);
+    Rcpp::traits::input_parameter< IntegerVector >::type polylineSide(polylineSideSEXP);
+    rcpp_result_gen = Rcpp::wrap(cpp_s2_buffer_arcs(geog, distance, errorFraction, endCapStyle, polylineSide));
+    return rcpp_result_gen;
+END_RCPP
+}
 // cpp_s2_convex_hull
 List cpp_s2_convex_hull(List geog);
 RcppExport SEXP _s2_cpp_s2_convex_hull(SEXP geogSEXP) {
@@ -1465,6 +1480,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_s2_cpp_s2_unary_union", (DL_FUNC) &_s2_cpp_s2_unary_union, 2},
     {"_s2_cpp_s2_interpolate_normalized", (DL_FUNC) &_s2_cpp_s2_interpolate_normalized, 2},
     {"_s2_cpp_s2_buffer_cells", (DL_FUNC) &_s2_cpp_s2_buffer_cells, 4},
+    {"_s2_cpp_s2_buffer_arcs", (DL_FUNC) &_s2_cpp_s2_buffer_arcs, 5},
     {"_s2_cpp_s2_convex_hull", (DL_FUNC) &_s2_cpp_s2_convex_hull, 1},
     {"_s2_cpp_s2_convex_hull_agg", (DL_FUNC) &_s2_cpp_s2_convex_hull_agg, 2},
     {"c_s2_geography_writer_new",         (DL_FUNC) &c_s2_geography_writer_new,         5},

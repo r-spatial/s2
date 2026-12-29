@@ -19,6 +19,14 @@
 #'   regions.
 #' @param tolerance The minimum distance between vertexes to use when
 #'   simplifying a geography.
+#' @param error_fraction The allowable error when buffering, expressed as a
+#'   fraction of `distance`. Smaller values result in more, shorter line
+#'   segments to approximate the circular arcs of the buffer. Defaults to
+#'   0.02.
+#' @param end_cap_style One of `"round"` or `"flat"`, describing how the
+#'   ends of buffered polylines are treated.
+#' @param polyline_side One of `"left"`, `"right"`, or `"both"`, describing
+#'   which side(s) of a polyline to buffer.
 #'
 #' @inheritSection s2_options Model
 #'
@@ -209,6 +217,36 @@ s2_buffer_cells <- function(x, distance, max_cells = 1000, min_level = -1,
                             radius = s2_earth_radius_meters()) {
   recycled <- recycle_common(as_s2_geography(x), distance / radius, max_cells, min_level)
   new_s2_geography(cpp_s2_buffer_cells(recycled[[1]], recycled[[2]], recycled[[3]], recycled[[4]]))
+}
+
+#' @rdname s2_boundary
+#' @export
+s2_buffer_arcs <- function(x, distance, radius = s2_earth_radius_meters(),
+                           error_fraction = 0.02,
+                           end_cap_style = "round",
+                           polyline_side = "both") {
+  end_cap_style <- match(end_cap_style, c("round", "flat")) - 1L
+  if (anyNA(end_cap_style)) {
+    stop("`end_cap_style` must be one of 'round' or 'flat'", call. = FALSE)
+  }
+  polyline_side <- match(polyline_side, c("left", "right", "both")) - 1L
+  if (anyNA(polyline_side)) {
+    stop("`polyline_side` must be one of 'left', 'right', or 'both'", call. = FALSE)
+  }
+
+  recycled <- recycle_common(
+    as_s2_geography(x),
+    distance / radius,
+    error_fraction,
+    end_cap_style,
+    polyline_side
+  )
+
+  new_s2_geography(
+    cpp_s2_buffer_arcs(
+      recycled[[1]], recycled[[2]], recycled[[3]], recycled[[4]], recycled[[5]]
+    )
+  )
 }
 
 #' @rdname s2_boundary
