@@ -14,14 +14,22 @@ env:
   VCPKG_REF: 580d480f750618f8affeb77abbb956e6eeaee0ce
 
 jobs:
-  # Check MacOS first before embarking on the full check matrix
+  # Run the Linux smoke test independently of the check matrix
   test:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
     steps:
       - uses: actions/checkout@v4
       - uses: r-lib/actions/setup-r@v2
-      - name: Install s2geometry (Homebrew)
-        run: brew install s2geometry
+      - name: Clone vcpkg
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ env.VCPKG_REF }}
+          path: vcpkg
+      - name: Bootstrap vcpkg
+        run: ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
       - name: Install minimal dependencies
         run: |
           R -e 'install.packages(c("wk", "Rcpp", "bit64", "testthat"))'
@@ -36,9 +44,6 @@ jobs:
     runs-on: ${{ matrix.config.os }}
 
     name: ${{ matrix.config.os }} (${{ matrix.config.r }}, ${{ matrix.config.deps }})
-
-    needs:
-      - test
 
     strategy:
       fail-fast: false
