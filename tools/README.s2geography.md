@@ -31,7 +31,8 @@ entire `src/vendored` directory as well as tests and test-only helper headers.
 Updating s2geography therefore cannot overwrite the package-owned Arrow bundles.
 
 All generated sources, licenses, and headers are committed and included in R
-source tarballs. Package installation does not need Git, Python, or a source
+source tarballs. The maintainer vendor scripts are excluded by `.Rbuildignore`.
+Package installation does not need Git, Python, or a source
 download. CMake builds the s2geography static library; its C API target is
 excluded from the R package build. Run upstream tests in upstream checkouts.
 
