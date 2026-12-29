@@ -30,7 +30,13 @@ git -C "$SOURCE_DIR" archive --format=tar "$S2GEOGRAPHY_REVISION" \
   CMakeLists.txt LICENSE.md README.md cmake src >"${TEMP_DIR}/source.tar"
 tar -xf "${TEMP_DIR}/source.tar" -C "${TEMP_DIR}/source"
 
-# Stage the complete snapshot before replacing the previous copy. These files
+# Upstream tests run in the upstream repository. Omit their sources and helpers
+# from the R package's copy while leaving the production files unchanged.
+find "${TEMP_DIR}/source/src" -type f \
+  \( -name '*_test.*' -o -name '*_test*.h' -o -name '*_gtest*.h' \) \
+  -exec rm -f {} +
+
+# Stage the snapshot before replacing the previous copy. These files
 # are byte-for-byte upstream sources, including upstream's vendored dependencies.
 mkdir -p "$(dirname "$VENDOR_DIR")"
 rm -rf "$VENDOR_DIR"

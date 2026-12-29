@@ -3,11 +3,13 @@
 `tools/vendor/s2geography` is a pinned snapshot of
 [paleolimbot/s2geography](https://github.com/paleolimbot/s2geography).
 `tools/vendor-s2geography.sh` records the full commit and copies the upstream
-`CMakeLists.txt`, license, README, `cmake/`, and `src/` without modifications.
+`CMakeLists.txt`, license, README, `cmake/`, and `src/`, excluding upstream test
+sources and test-only helper headers. The remaining files are unmodified.
 This includes upstream's GeoArrow, nanoarrow, fast_float, and ryu dependencies.
-CMake builds the upstream static library; its tests and C API are excluded from
-the R package build. The snapshot is committed and included in R source
-tarballs, so installation does not need Git or a source download.
+CMake builds the upstream static library; its C API is excluded from
+the R package build. Run upstream tests in an upstream checkout. The snapshot is
+committed and included in R source tarballs, so installation does not need Git
+or a source download.
 
 ## Updating
 
