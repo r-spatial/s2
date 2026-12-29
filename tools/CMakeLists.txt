@@ -6,12 +6,12 @@ find_package(s2 CONFIG REQUIRED)
 
 # Use the package-owned bundles for both s2geography and the R/C++ sources.
 # Their generated headers contain the package-specific C symbol namespaces.
-add_library(nanoarrow OBJECT ../src/vendor/nanoarrow/nanoarrow.c)
+add_library(nanoarrow OBJECT vendor/nanoarrow/nanoarrow.c)
 add_library(nanoarrow::nanoarrow ALIAS nanoarrow)
 target_include_directories(nanoarrow PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../src/vendor>)
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor>)
 
-add_library(geoarrow OBJECT ../src/vendor/geoarrow/geoarrow.c)
+add_library(geoarrow OBJECT vendor/geoarrow/geoarrow.c)
 add_library(geoarrow::geoarrow ALIAS geoarrow)
 target_link_libraries(geoarrow PUBLIC nanoarrow::nanoarrow)
 set_target_properties(nanoarrow geoarrow PROPERTIES
@@ -40,7 +40,7 @@ target_compile_options(s2geography PRIVATE
 file(
   GENERATE
   OUTPUT "${CMAKE_BINARY_DIR}/s2_include_flags.txt"
-  CONTENT "-I../src/vendor -I../tools/vendor/s2geography/src -include ../src/s2-geoarrow-compat.h -D$<JOIN:$<TARGET_PROPERTY:s2geography,INTERFACE_COMPILE_DEFINITIONS>, -D> -isystem $<JOIN:$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:s2::s2,INTERFACE_INCLUDE_DIRECTORIES>>, -isystem >\n")
+  CONTENT "-I../tools/vendor -I../tools/vendor/s2geography/src -include ../src/s2-geoarrow-compat.h -D$<JOIN:$<TARGET_PROPERTY:s2geography,INTERFACE_COMPILE_DEFINITIONS>, -D> -isystem $<JOIN:$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:s2::s2,INTERFACE_INCLUDE_DIRECTORIES>>, -isystem >\n")
 
 # Abseil is split into many interdependent libraries whose names change between
 # releases. Record the link interface resolved by CMake instead of duplicating

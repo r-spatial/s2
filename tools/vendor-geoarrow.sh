@@ -9,7 +9,7 @@ GEOARROW_REVISION=f66d9ae8cd9eb5a0475c1ea842876d50557f4864
 GEOARROW_SYMBOL_NAMESPACE=RS2
 
 PACKAGE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-VENDOR_DIR="${PACKAGE_DIR}/src/vendor/geoarrow"
+VENDOR_DIR="${PACKAGE_DIR}/tools/vendor/geoarrow"
 TEMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TEMP_DIR"' EXIT HUP INT TERM
 

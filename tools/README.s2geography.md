@@ -1,11 +1,13 @@
 # Vendored geometry libraries
 
-The R package controls each library's version independently:
+The R package controls each library's version independently. All CMake-built
+dependencies live under `tools/vendor`, separate from R's native build sources
+in `src/`:
 
 | Library | Location | Update script | Pinned version |
 | --- | --- | --- | --- |
-| nanoarrow | `src/vendor/nanoarrow` | `tools/vendor-nanoarrow.sh` | [0.10.0 release](https://github.com/apache/arrow-nanoarrow/releases/tag/apache-arrow-nanoarrow-0.10.0) |
-| geoarrow-c | `src/vendor/geoarrow` | `tools/vendor-geoarrow.sh` | [main at f66d9ae](https://github.com/geoarrow/geoarrow-c/commit/f66d9ae8cd9eb5a0475c1ea842876d50557f4864) |
+| nanoarrow | `tools/vendor/nanoarrow` | `tools/vendor-nanoarrow.sh` | [0.10.0 release](https://github.com/apache/arrow-nanoarrow/releases/tag/apache-arrow-nanoarrow-0.10.0) |
+| geoarrow-c | `tools/vendor/geoarrow` | `tools/vendor-geoarrow.sh` | [main at f66d9ae](https://github.com/geoarrow/geoarrow-c/commit/f66d9ae8cd9eb5a0475c1ea842876d50557f4864) |
 | s2geography | `tools/vendor/s2geography` | `tools/vendor-s2geography.sh` | [main at cd2a819](https://github.com/paleolimbot/s2geography/commit/cd2a819da083c388d35888fdbecbe5ff92f98188) |
 
 The nanoarrow and GeoArrow scripts use the upstream bundlers, following
@@ -17,7 +19,7 @@ package build's visibility policy. CMake compiles these C objects with hidden
 visibility and includes them in `libs2geography.a`. Both s2geography and this
 package's R/C++ sources use the same headers and implementations. Package sources
 can include `nanoarrow/nanoarrow.h`, `nanoarrow/nanoarrow.hpp`,
-`geoarrow/geoarrow.h`, or `geoarrow/geoarrow.hpp` through `src/vendor`.
+`geoarrow/geoarrow.h`, or `geoarrow/geoarrow.hpp` through `tools/vendor`.
 `src/s2-geoarrow-compat.h` is included before native sources to share GeoArrow's
 ABI definitions with s2geography's standalone ABI header. This avoids duplicate
 type declarations without patching either vendor.

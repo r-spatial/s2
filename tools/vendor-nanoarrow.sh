@@ -9,7 +9,7 @@ NANOARROW_REVISION=cccc888f60cb834a820e37b8d2371c089c889f5b
 NANOARROW_SYMBOL_NAMESPACE=RS2
 
 PACKAGE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-VENDOR_DIR="${PACKAGE_DIR}/src/vendor/nanoarrow"
+VENDOR_DIR="${PACKAGE_DIR}/tools/vendor/nanoarrow"
 TEMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TEMP_DIR"' EXIT HUP INT TERM
 
