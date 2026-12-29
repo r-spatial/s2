@@ -16,7 +16,6 @@
 ^\.clang-format$
 ^tools/build$
 ^tools/dist$
-^tools/vendor/s2geography/src/vendored/\.clang-tidy$
 ^compile_commands\.json$
 ^\.cache$
 ^docker-compose\.yml$

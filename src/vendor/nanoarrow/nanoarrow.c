@@ -22,6 +22,29 @@
 #include <stdlib.h>
 #include <string.h>
 
+// For thread safe shared buffers we need C11 + stdatomic.h
+// Can compile with -DNANOARROW_USE_STDATOMIC=0 or 1 to override
+// automatic detection
+#if !defined(NANOARROW_USE_STDATOMIC)
+#define NANOARROW_USE_STDATOMIC 0
+
+// Check for C11
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+
+// Check for GCC 4.8, which doesn't include stdatomic.h but does
+// not define __STDC_NO_ATOMICS__
+#if defined(__clang__) || !defined(__GNUC__) || __GNUC__ >= 5
+
+#if !defined(__STDC_NO_ATOMICS__)
+#include <stdatomic.h>
+#undef NANOARROW_USE_STDATOMIC
+#define NANOARROW_USE_STDATOMIC 1
+#endif
+#endif
+#endif
+
+#endif
+
 #include "nanoarrow/nanoarrow.h"
 
 const char* ArrowNanoarrowVersion(void) { return NANOARROW_VERSION; }
@@ -214,9 +237,22 @@ void ArrowLayoutInit(struct ArrowLayout* layout, enum ArrowType storage_type) {
   }
 }
 
-void* ArrowMalloc(int64_t size) { return malloc(size); }
+void* ArrowMalloc(int64_t size) {
+  if (!_ArrowInt64FitsInSizeT(size)) {
+    return NULL;
+  }
 
-void* ArrowRealloc(void* ptr, int64_t size) { return realloc(ptr, size); }
+  return malloc((size_t)size);
+}
+
+void* ArrowRealloc(void* ptr, int64_t size) {
+  if (!_ArrowInt64FitsInSizeT(size)) {
+    free(ptr);
+    return NULL;
+  }
+
+  return realloc(ptr, (size_t)size);
+}
 
 void ArrowFree(void* ptr) { free(ptr); }
 
@@ -276,6 +312,225 @@ struct ArrowBufferAllocator ArrowBufferDeallocator(
   return allocator;
 }
 
+#if NANOARROW_USE_STDATOMIC
+struct ArrowSharedBufferPrivate {
+  struct ArrowBuffer src;
+  atomic_long reference_count;
+};
+
+static int64_t ArrowSharedBufferUpdate(struct ArrowSharedBufferPrivate* private_data,
+                                       int delta) {
+  int64_t old_count = atomic_fetch_add(&private_data->reference_count, delta);
+  return old_count + delta;
+}
+
+static void ArrowSharedBufferSet(struct ArrowSharedBufferPrivate* private_data,
+                                 int64_t count) {
+  atomic_store(&private_data->reference_count, count);
+}
+
+int ArrowSharedBufferIsThreadSafe(void) { return 1; }
+
+struct ArrowSharedArrayPrivate {
+  struct ArrowArray src;
+  atomic_long reference_count;
+};
+
+static int64_t ArrowSharedArrayUpdate(struct ArrowSharedArrayPrivate* private_data,
+                                      int delta) {
+  int64_t old_count = atomic_fetch_add(&private_data->reference_count, delta);
+  return old_count + delta;
+}
+
+static void ArrowSharedArraySet(struct ArrowSharedArrayPrivate* private_data,
+                                int64_t count) {
+  atomic_store(&private_data->reference_count, count);
+}
+#else
+struct ArrowSharedBufferPrivate {
+  struct ArrowBuffer src;
+  int64_t reference_count;
+};
+
+static int64_t ArrowSharedBufferUpdate(struct ArrowSharedBufferPrivate* private_data,
+                                       int delta) {
+  private_data->reference_count += delta;
+  return private_data->reference_count;
+}
+
+static void ArrowSharedBufferSet(struct ArrowSharedBufferPrivate* private_data,
+                                 int64_t count) {
+  private_data->reference_count = count;
+}
+
+int ArrowSharedBufferIsThreadSafe(void) { return 0; }
+
+struct ArrowSharedArrayPrivate {
+  struct ArrowArray src;
+  int64_t reference_count;
+};
+
+static int64_t ArrowSharedArrayUpdate(struct ArrowSharedArrayPrivate* private_data,
+                                      int delta) {
+  private_data->reference_count += delta;
+  return private_data->reference_count;
+}
+
+static void ArrowSharedArraySet(struct ArrowSharedArrayPrivate* private_data,
+                                int64_t count) {
+  private_data->reference_count = count;
+}
+#endif
+
+static void ArrowSharedBufferFree(struct ArrowBufferAllocator* allocator, uint8_t* ptr,
+                                  int64_t size) {
+  NANOARROW_UNUSED(allocator);
+  NANOARROW_UNUSED(ptr);
+  NANOARROW_UNUSED(size);
+
+  struct ArrowSharedBufferPrivate* private_data =
+      (struct ArrowSharedBufferPrivate*)allocator->private_data;
+
+  if (ArrowSharedBufferUpdate(private_data, -1) == 0) {
+    ArrowBufferReset(&private_data->src);
+    ArrowFree(private_data);
+  }
+}
+
+static void ArrowSharedArrayBufferFree(struct ArrowBufferAllocator* allocator,
+                                       uint8_t* ptr, int64_t size) {
+  NANOARROW_UNUSED(ptr);
+  NANOARROW_UNUSED(size);
+
+  struct ArrowSharedArrayPrivate* private_data =
+      (struct ArrowSharedArrayPrivate*)allocator->private_data;
+
+  if (ArrowSharedArrayUpdate(private_data, -1) == 0) {
+    if (private_data->src.release != NULL) {
+      ArrowArrayRelease(&private_data->src);
+    }
+    ArrowFree(private_data);
+  }
+}
+
+ArrowErrorCode ArrowSharedBufferInit(struct ArrowBuffer* shared,
+                                     struct ArrowBuffer* src) {
+  if (src->data == NULL) {
+    ArrowBufferMove(src, shared);
+    return NANOARROW_OK;
+  }
+
+  struct ArrowSharedBufferPrivate* private_data =
+      (struct ArrowSharedBufferPrivate*)ArrowMalloc(
+          sizeof(struct ArrowSharedBufferPrivate));
+  if (private_data == NULL) {
+    return ENOMEM;
+  }
+
+  ArrowBufferMove(src, &private_data->src);
+  ArrowSharedBufferSet(private_data, 1);
+
+  ArrowBufferInit(shared);
+  shared->data = private_data->src.data;
+  shared->size_bytes = private_data->src.size_bytes;
+  // Don't expose any extra capacity from src so that any calls to ArrowBufferAppend
+  // on this buffer will fail.
+  shared->capacity_bytes = private_data->src.size_bytes;
+  shared->allocator = ArrowBufferDeallocator(&ArrowSharedBufferFree, private_data);
+  return NANOARROW_OK;
+}
+
+int ArrowIsSharedBuffer(struct ArrowBuffer* buffer) {
+  return buffer->allocator.free == &ArrowSharedBufferFree ||
+         buffer->allocator.free == &ArrowSharedArrayBufferFree;
+}
+
+ArrowErrorCode ArrowSharedBufferClone(struct ArrowBuffer* shared,
+                                      struct ArrowBuffer* shared_out) {
+  // If the buffer has no data, initialize an empty buffer
+  if (shared->data == NULL) {
+    ArrowBufferInit(shared_out);
+    return NANOARROW_OK;
+  }
+
+  if (shared->allocator.free == &ArrowSharedBufferFree) {
+    struct ArrowSharedBufferPrivate* private_data =
+        (struct ArrowSharedBufferPrivate*)shared->allocator.private_data;
+    ArrowSharedBufferUpdate(private_data, 1);
+    memcpy(shared_out, shared, sizeof(struct ArrowBuffer));
+    return NANOARROW_OK;
+  }
+
+  if (shared->allocator.free == &ArrowSharedArrayBufferFree) {
+    struct ArrowSharedArrayPrivate* private_data =
+        (struct ArrowSharedArrayPrivate*)shared->allocator.private_data;
+    ArrowSharedArrayUpdate(private_data, 1);
+    memcpy(shared_out, shared, sizeof(struct ArrowBuffer));
+    return NANOARROW_OK;
+  }
+
+  return EINVAL;
+}
+
+ArrowErrorCode ArrowSharedArrayInit(struct ArrowSharedArray* shared,
+                                    struct ArrowArray* src) {
+  struct ArrowSharedArrayPrivate* private_data =
+      (struct ArrowSharedArrayPrivate*)ArrowMalloc(
+          sizeof(struct ArrowSharedArrayPrivate));
+  if (private_data == NULL) {
+    return ENOMEM;
+  }
+
+  ArrowArrayMove(src, &private_data->src);
+  ArrowSharedArraySet(private_data, 1);
+  shared->private_data = private_data;
+  return NANOARROW_OK;
+}
+
+void ArrowSharedArrayRelease(struct ArrowSharedArray* shared) {
+  if (shared->private_data == NULL) {
+    return;
+  }
+
+  struct ArrowSharedArrayPrivate* private_data =
+      (struct ArrowSharedArrayPrivate*)shared->private_data;
+
+  if (ArrowSharedArrayUpdate(private_data, -1) == 0) {
+    if (private_data->src.release != NULL) {
+      ArrowArrayRelease(&private_data->src);
+    }
+    ArrowFree(private_data);
+  }
+
+  shared->private_data = NULL;
+}
+
+ArrowErrorCode ArrowSharedArrayBuffer(struct ArrowSharedArray* shared, int64_t i,
+                                      struct ArrowBuffer* out) {
+  struct ArrowSharedArrayPrivate* private_data =
+      (struct ArrowSharedArrayPrivate*)shared->private_data;
+  NANOARROW_DCHECK(i >= 0 && i < private_data->src.n_buffers);
+
+  ArrowSharedArrayUpdate(private_data, 1);
+  ArrowBufferInit(out);
+
+  if (ArrowArrayIsInternal(&private_data->src)) {
+    // The source array was built with nanoarrow, so we can get buffer size info
+    struct ArrowBuffer* src = ArrowArrayBuffer(&private_data->src, i);
+    out->data = src->data;
+    out->size_bytes = src->size_bytes;
+    out->capacity_bytes = src->size_bytes;
+  } else {
+    // Generic C Data Interface array: buffer sizes are not known
+    out->data = (uint8_t*)private_data->src.buffers[i];
+    out->size_bytes = 0;
+    out->capacity_bytes = 0;
+  }
+
+  out->allocator = ArrowBufferDeallocator(&ArrowSharedArrayBufferFree, private_data);
+  return NANOARROW_OK;
+}
+
 static const int kInt32DecimalDigits = 9;
 
 static const uint64_t kUInt32PowersOfTen[] = {
@@ -300,7 +555,7 @@ static void ShiftAndAdd(struct ArrowStringView value, uint32_t* out, int64_t out
 
     const uint64_t multiple = kUInt32PowersOfTen[group_size];
 
-    memcpy(chunk_string, value.data + posn, group_size);
+    memcpy(chunk_string, value.data + posn, _ArrowInt64ToSizeT(group_size));
     chunk_string[group_size] = '\0';
     uint32_t chunk = (uint32_t)strtoll(chunk_string, NULL, 10);
 
@@ -385,8 +640,9 @@ ArrowErrorCode ArrowDecimalAppendDigitsToBuffer(const struct ArrowDecimal* decim
     int32_t value;
     memcpy(&value, decimal->words, sizeof(int32_t));
     NANOARROW_RETURN_NOT_OK(ArrowBufferReserve(buffer, 16));
-    int n_chars = snprintf((char*)buffer->data + buffer->size_bytes,
-                           (buffer->capacity_bytes - buffer->size_bytes), "%d", value);
+    int n_chars = snprintf(
+        (char*)buffer->data + buffer->size_bytes,
+        _ArrowInt64ToSizeT(buffer->capacity_bytes - buffer->size_bytes), "%d", value);
     if (n_chars <= 0) {
       return EINVAL;
     }
@@ -541,7 +797,8 @@ ArrowErrorCode ArrowDecimalAppendStringToBuffer(const struct ArrowDecimal* decim
         ArrowBufferResize(buffer, buffer->size_bytes + num_zeros_after_decimal + 2, 0));
 
     uint8_t* digits_start = buffer->data + is_negative;
-    memmove(digits_start + num_zeros_after_decimal + 2, digits_start, num_digits);
+    memmove(digits_start + num_zeros_after_decimal + 2, digits_start,
+            _ArrowInt64ToSizeT(num_digits));
     *digits_start++ = '0';
     *digits_start++ = '.';
     for (int i = 0; i < num_zeros_after_decimal; i++) {
@@ -578,6 +835,7 @@ ArrowErrorCode ArrowDecimalAppendStringToBuffer(const struct ArrowDecimal* decim
 
 #include <errno.h>
 #include <inttypes.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -994,18 +1252,18 @@ ArrowErrorCode ArrowSchemaSetTypeUnion(struct ArrowSchema* schema, enum ArrowTyp
   // Max valid size would be +ud:0,1,...126 = 401 characters + null terminator
   char format_out[512];
   int64_t format_out_size = 512;
-  memset(format_out, 0, format_out_size);
+  memset(format_out, 0, _ArrowInt64ToSizeT(format_out_size));
   int n_chars;
   char* format_cursor = format_out;
 
   switch (type) {
     case NANOARROW_TYPE_SPARSE_UNION:
-      n_chars = snprintf(format_cursor, format_out_size, "+us:");
+      n_chars = snprintf(format_cursor, _ArrowInt64ToSizeT(format_out_size), "+us:");
       format_cursor += n_chars;
       format_out_size -= n_chars;
       break;
     case NANOARROW_TYPE_DENSE_UNION:
-      n_chars = snprintf(format_cursor, format_out_size, "+ud:");
+      n_chars = snprintf(format_cursor, _ArrowInt64ToSizeT(format_out_size), "+ud:");
       format_cursor += n_chars;
       format_out_size -= n_chars;
       break;
@@ -1020,12 +1278,13 @@ ArrowErrorCode ArrowSchemaSetTypeUnion(struct ArrowSchema* schema, enum ArrowTyp
   }
 
   if (n_children > 0) {
-    n_chars = snprintf(format_cursor, format_out_size, "0");
+    n_chars = snprintf(format_cursor, _ArrowInt64ToSizeT(format_out_size), "0");
     format_cursor += n_chars;
     format_out_size -= n_chars;
 
     for (int64_t i = 1; i < n_children; i++) {
-      n_chars = snprintf(format_cursor, format_out_size, ",%" PRId64, i);
+      n_chars =
+          snprintf(format_cursor, _ArrowInt64ToSizeT(format_out_size), ",%" PRId64, i);
       format_cursor += n_chars;
       format_out_size -= n_chars;
     }
@@ -1093,7 +1352,7 @@ ArrowErrorCode ArrowSchemaSetMetadata(struct ArrowSchema* schema, const char* me
   }
 
   if (metadata != NULL) {
-    size_t metadata_size = ArrowMetadataSizeOf(metadata);
+    size_t metadata_size = _ArrowInt64ToSizeT(ArrowMetadataSizeOf(metadata));
     schema->metadata = (const char*)ArrowMalloc(metadata_size);
     if (schema->metadata == NULL) {
       return ENOMEM;
@@ -1123,7 +1382,8 @@ ArrowErrorCode ArrowSchemaAllocateChildren(struct ArrowSchema* schema,
 
     schema->n_children = n_children;
 
-    memset(schema->children, 0, n_children * sizeof(struct ArrowSchema*));
+    memset(schema->children, 0,
+           _ArrowInt64ToSizeT(n_children) * sizeof(struct ArrowSchema*));
 
     for (int64_t i = 0; i < n_children; i++) {
       schema->children[i] = (struct ArrowSchema*)ArrowMalloc(sizeof(struct ArrowSchema));
@@ -1931,47 +2191,34 @@ ArrowErrorCode ArrowSchemaViewInit(struct ArrowSchemaView* schema_view,
   return NANOARROW_OK;
 }
 
-static int64_t ArrowSchemaTypeToStringInternal(struct ArrowSchemaView* schema_view,
-                                               char* out, int64_t n) {
-  const char* type_string = ArrowTypeString(schema_view->type);
-  switch (schema_view->type) {
-    case NANOARROW_TYPE_DECIMAL32:
-    case NANOARROW_TYPE_DECIMAL64:
-    case NANOARROW_TYPE_DECIMAL128:
-    case NANOARROW_TYPE_DECIMAL256:
-      return snprintf(out, n, "%s(%" PRId32 ", %" PRId32 ")", type_string,
-                      schema_view->decimal_precision, schema_view->decimal_scale);
-    case NANOARROW_TYPE_TIMESTAMP:
-      return snprintf(out, n, "%s('%s', '%s')", type_string,
-                      ArrowTimeUnitString(schema_view->time_unit), schema_view->timezone);
-    case NANOARROW_TYPE_TIME32:
-    case NANOARROW_TYPE_TIME64:
-    case NANOARROW_TYPE_DURATION:
-      return snprintf(out, n, "%s('%s')", type_string,
-                      ArrowTimeUnitString(schema_view->time_unit));
-    case NANOARROW_TYPE_FIXED_SIZE_BINARY:
-    case NANOARROW_TYPE_FIXED_SIZE_LIST:
-      return snprintf(out, n, "%s(%" PRId32 ")", type_string, schema_view->fixed_size);
-    case NANOARROW_TYPE_SPARSE_UNION:
-    case NANOARROW_TYPE_DENSE_UNION:
-      return snprintf(out, n, "%s([%s])", type_string, schema_view->union_type_ids);
-    default:
-      return snprintf(out, n, "%s", type_string);
+static inline void ArrowSchemaToStringSNPrintF(char** out, int64_t* n_remaining,
+                                               int64_t* n_chars, const char* fmt, ...) {
+  // With _FORTIFY_SOURCE=3, vsnprintf on a null output warns, so ensure we never pass
+  // a NULL to vsnprintf
+  char tmp_not_null[1];
+  char* out_not_null;
+  size_t out_not_null_size;
+  if (*out == NULL) {
+    out_not_null = tmp_not_null;
+    out_not_null_size = sizeof(tmp_not_null);
+  } else {
+    out_not_null = *out;
+    out_not_null_size = (size_t)*n_remaining;
   }
-}
 
-// Helper for bookkeeping to emulate sprintf()-like behaviour spread
-// among multiple sprintf calls.
-static inline void ArrowToStringLogChars(char** out, int64_t n_chars_last,
-                                         int64_t* n_remaining, int64_t* n_chars) {
+  va_list args;
+  va_start(args, fmt);
+  int n_chars_last = vsnprintf(out_not_null, out_not_null_size, fmt, args);
+  va_end(args);
+
   // In the unlikely snprintf() returning a negative value (encoding error),
   // ensure the result won't cause an out-of-bounds access.
   if (n_chars_last < 0) {
     n_chars_last = 0;
   }
 
-  *n_chars += n_chars_last;
   *n_remaining -= n_chars_last;
+  *n_chars += n_chars_last;
 
   // n_remaining is never less than 0
   if (*n_remaining < 0) {
@@ -1984,93 +2231,134 @@ static inline void ArrowToStringLogChars(char** out, int64_t n_chars_last,
   }
 }
 
-int64_t ArrowSchemaToString(const struct ArrowSchema* schema, char* out, int64_t n,
-                            char recursive) {
+static void ArrowSchemaTypeToStringInternal(struct ArrowSchemaView* schema_view,
+                                            char** out, int64_t* n_remaining,
+                                            int64_t* n_chars) {
+  const char* type_string = ArrowTypeString(schema_view->type);
+  switch (schema_view->type) {
+    case NANOARROW_TYPE_DECIMAL32:
+    case NANOARROW_TYPE_DECIMAL64:
+    case NANOARROW_TYPE_DECIMAL128:
+    case NANOARROW_TYPE_DECIMAL256:
+      ArrowSchemaToStringSNPrintF(
+          out, n_remaining, n_chars, "%s(%" PRId32 ", %" PRId32 ")", type_string,
+          schema_view->decimal_precision, schema_view->decimal_scale);
+      return;
+    case NANOARROW_TYPE_TIMESTAMP:
+      ArrowSchemaToStringSNPrintF(
+          out, n_remaining, n_chars, "%s('%s', '%s')", type_string,
+          ArrowTimeUnitString(schema_view->time_unit), schema_view->timezone);
+      return;
+    case NANOARROW_TYPE_TIME32:
+    case NANOARROW_TYPE_TIME64:
+    case NANOARROW_TYPE_DURATION:
+      ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, "%s('%s')", type_string,
+                                  ArrowTimeUnitString(schema_view->time_unit));
+      return;
+    case NANOARROW_TYPE_FIXED_SIZE_BINARY:
+    case NANOARROW_TYPE_FIXED_SIZE_LIST:
+      ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, "%s(%" PRId32 ")",
+                                  type_string, schema_view->fixed_size);
+      return;
+    case NANOARROW_TYPE_SPARSE_UNION:
+    case NANOARROW_TYPE_DENSE_UNION:
+      ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, "%s([%s])", type_string,
+                                  schema_view->union_type_ids);
+      return;
+    default:
+      ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, "%s", type_string);
+      return;
+  }
+}
+
+static void ArrowSchemaToStringInternal(const struct ArrowSchema* schema, char** out,
+                                        int64_t* n_remaining, int64_t* n_chars,
+                                        char recursive) {
   if (schema == NULL) {
-    return snprintf(out, n, "[invalid: pointer is null]");
+    ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, "[invalid: pointer is null]");
+    return;
   }
 
   if (schema->release == NULL) {
-    return snprintf(out, n, "[invalid: schema is released]");
+    ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars,
+                                "[invalid: schema is released]");
+    return;
   }
 
   struct ArrowSchemaView schema_view;
   struct ArrowError error;
 
   if (ArrowSchemaViewInit(&schema_view, schema, &error) != NANOARROW_OK) {
-    return snprintf(out, n, "[invalid: %s]", ArrowErrorMessage(&error));
+    ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, "[invalid: %s]",
+                                ArrowErrorMessage(&error));
+    return;
   }
 
   // Extension type and dictionary should include both the top-level type
   // and the storage type.
   int is_extension = schema_view.extension_name.size_bytes > 0;
   int is_dictionary = schema->dictionary != NULL;
-  int64_t n_chars = 0;
-  int64_t n_chars_last = 0;
 
   // Uncommon but not technically impossible that both are true
   if (is_extension && is_dictionary) {
-    n_chars_last = snprintf(
-        out, n, "%.*s{dictionary(%s)<", (int)schema_view.extension_name.size_bytes,
-        schema_view.extension_name.data, ArrowTypeString(schema_view.storage_type));
+    ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, "%.*s{dictionary(%s)<",
+                                (int)schema_view.extension_name.size_bytes,
+                                schema_view.extension_name.data,
+                                ArrowTypeString(schema_view.storage_type));
   } else if (is_extension) {
-    n_chars_last = snprintf(out, n, "%.*s{", (int)schema_view.extension_name.size_bytes,
-                            schema_view.extension_name.data);
+    ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, "%.*s{",
+                                (int)schema_view.extension_name.size_bytes,
+                                schema_view.extension_name.data);
   } else if (is_dictionary) {
-    n_chars_last =
-        snprintf(out, n, "dictionary(%s)<", ArrowTypeString(schema_view.storage_type));
+    ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, "dictionary(%s)<",
+                                ArrowTypeString(schema_view.storage_type));
   }
-
-  ArrowToStringLogChars(&out, n_chars_last, &n, &n_chars);
 
   if (!is_dictionary) {
-    n_chars_last = ArrowSchemaTypeToStringInternal(&schema_view, out, n);
+    ArrowSchemaTypeToStringInternal(&schema_view, out, n_remaining, n_chars);
   } else {
-    n_chars_last = ArrowSchemaToString(schema->dictionary, out, n, recursive);
+    ArrowSchemaToStringInternal(schema->dictionary, out, n_remaining, n_chars, recursive);
   }
 
-  ArrowToStringLogChars(&out, n_chars_last, &n, &n_chars);
-
   if (recursive && schema->format[0] == '+') {
-    n_chars_last = snprintf(out, n, "<");
-    ArrowToStringLogChars(&out, n_chars_last, &n, &n_chars);
+    ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, "<");
 
     for (int64_t i = 0; i < schema->n_children; i++) {
       if (i > 0) {
-        n_chars_last = snprintf(out, n, ", ");
-        ArrowToStringLogChars(&out, n_chars_last, &n, &n_chars);
+        ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, ", ");
       }
 
       // ArrowSchemaToStringInternal() will validate the child and print the error,
       // but we need the name first
       if (schema->children[i] != NULL && schema->children[i]->release != NULL &&
           schema->children[i]->name != NULL) {
-        n_chars_last = snprintf(out, n, "%s: ", schema->children[i]->name);
-        ArrowToStringLogChars(&out, n_chars_last, &n, &n_chars);
+        ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars,
+                                    "%s: ", schema->children[i]->name);
       }
 
-      n_chars_last = ArrowSchemaToString(schema->children[i], out, n, recursive);
-      ArrowToStringLogChars(&out, n_chars_last, &n, &n_chars);
+      ArrowSchemaToStringInternal(schema->children[i], out, n_remaining, n_chars,
+                                  recursive);
     }
 
-    n_chars_last = snprintf(out, n, ">");
-    ArrowToStringLogChars(&out, n_chars_last, &n, &n_chars);
+    ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, ">");
   }
 
   if (is_extension && is_dictionary) {
-    n_chars += snprintf(out, n, ">}");
+    ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, ">}");
   } else if (is_extension) {
-    n_chars += snprintf(out, n, "}");
+    ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, "}");
   } else if (is_dictionary) {
-    n_chars += snprintf(out, n, ">");
+    ArrowSchemaToStringSNPrintF(out, n_remaining, n_chars, ">");
   }
+}
 
-  // Ensure that we always return a positive result
-  if (n_chars > 0) {
-    return n_chars;
-  } else {
-    return 0;
-  }
+int64_t ArrowSchemaToString(const struct ArrowSchema* schema, char* out, int64_t n,
+                            char recursive) {
+  NANOARROW_DCHECK(n >= 0);
+  NANOARROW_DCHECK(out != NULL || n == 0);
+  int64_t n_chars = 0;
+  ArrowSchemaToStringInternal(schema, &out, &n, &n_chars, recursive);
+  return n_chars;
 }
 
 ArrowErrorCode ArrowMetadataReaderInit(struct ArrowMetadataReader* reader,
@@ -2149,7 +2437,8 @@ static ArrowErrorCode ArrowMetadataGetValueInternal(const char* metadata,
   while (ArrowMetadataReaderRead(&reader, &existing_key, &existing_value) ==
          NANOARROW_OK) {
     int key_equal = key->size_bytes == existing_key.size_bytes &&
-                    strncmp(key->data, existing_key.data, existing_key.size_bytes) == 0;
+                    strncmp(key->data, existing_key.data,
+                            _ArrowInt64ToSizeT(existing_key.size_bytes)) == 0;
     if (key_equal) {
       value_out->data = existing_value.data;
       value_out->size_bytes = existing_value.size_bytes;
@@ -2253,7 +2542,7 @@ static ArrowErrorCode ArrowMetadataBuilderSetInternal(struct ArrowBuffer* buffer
 
     if (key->size_bytes == existing_key.size_bytes &&
         strncmp((const char*)key->data, (const char*)existing_key.data,
-                existing_key.size_bytes) == 0) {
+                _ArrowInt64ToSizeT(existing_key.size_bytes)) == 0) {
       result = ArrowMetadataBuilderAppendInternal(&new_buffer, key, value);
       value = NULL;
     } else {
@@ -2309,6 +2598,7 @@ ArrowErrorCode ArrowMetadataBuilderRemove(struct ArrowBuffer* buffer,
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2363,8 +2653,570 @@ static void ArrowArrayReleaseInternal(struct ArrowArray* array) {
   array->release = NULL;
 }
 
-static int ArrowArrayIsInternal(struct ArrowArray* array) {
+int ArrowArrayIsInternal(struct ArrowArray* array) {
   return array->release == &ArrowArrayReleaseInternal;
+}
+
+static int ArrowTypeIsSignedInteger(enum ArrowType type) {
+  switch (type) {
+    case NANOARROW_TYPE_BOOL:
+    case NANOARROW_TYPE_INT8:
+    case NANOARROW_TYPE_INT16:
+    case NANOARROW_TYPE_INT32:
+    case NANOARROW_TYPE_INT64:
+    case NANOARROW_TYPE_DATE32:
+    case NANOARROW_TYPE_DATE64:
+    case NANOARROW_TYPE_TIMESTAMP:
+    case NANOARROW_TYPE_TIME32:
+    case NANOARROW_TYPE_TIME64:
+    case NANOARROW_TYPE_DURATION:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int ArrowTypeIsUnsignedInteger(enum ArrowType type) {
+  switch (type) {
+    case NANOARROW_TYPE_UINT8:
+    case NANOARROW_TYPE_UINT16:
+    case NANOARROW_TYPE_UINT32:
+    case NANOARROW_TYPE_UINT64:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int ArrowTypeIsFloatingPoint(enum ArrowType type) {
+  return type == NANOARROW_TYPE_HALF_FLOAT || type == NANOARROW_TYPE_FLOAT ||
+         type == NANOARROW_TYPE_DOUBLE;
+}
+
+static int ArrowTypeIsBinaryLike(enum ArrowType type) {
+  switch (type) {
+    case NANOARROW_TYPE_STRING:
+    case NANOARROW_TYPE_BINARY:
+    case NANOARROW_TYPE_FIXED_SIZE_BINARY:
+    case NANOARROW_TYPE_LARGE_STRING:
+    case NANOARROW_TYPE_LARGE_BINARY:
+    case NANOARROW_TYPE_BINARY_VIEW:
+    case NANOARROW_TYPE_STRING_VIEW:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int ArrowTypeIsListLike(enum ArrowType type) {
+  switch (type) {
+    case NANOARROW_TYPE_LIST:
+    case NANOARROW_TYPE_LARGE_LIST:
+    case NANOARROW_TYPE_MAP:
+    case NANOARROW_TYPE_LIST_VIEW:
+    case NANOARROW_TYPE_LARGE_LIST_VIEW:
+    case NANOARROW_TYPE_FIXED_SIZE_LIST:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int ArrowArrayCanAppendStorageType(enum ArrowType dst_type,
+                                          enum ArrowType src_type) {
+  if (src_type == NANOARROW_TYPE_NA) {
+    return 1;
+  }
+
+  if (ArrowTypeIsSignedInteger(src_type) || ArrowTypeIsUnsignedInteger(src_type)) {
+    return ArrowTypeIsSignedInteger(dst_type) || ArrowTypeIsUnsignedInteger(dst_type) ||
+           ArrowTypeIsFloatingPoint(dst_type);
+  }
+
+  if (ArrowTypeIsFloatingPoint(src_type)) {
+    return ArrowTypeIsFloatingPoint(dst_type);
+  }
+
+  if (ArrowTypeIsBinaryLike(src_type)) {
+    return ArrowTypeIsBinaryLike(dst_type);
+  }
+
+  if (ArrowTypeIsListLike(src_type)) {
+    return ArrowTypeIsListLike(dst_type);
+  }
+
+  return dst_type == src_type;
+}
+
+static int ArrowArrayAppendNullMayReachRunEndEncoded(struct ArrowArray* dst) {
+  struct ArrowArrayPrivateData* private_data =
+      (struct ArrowArrayPrivateData*)dst->private_data;
+
+  switch (private_data->storage_type) {
+    case NANOARROW_TYPE_RUN_END_ENCODED:
+      return 1;
+    case NANOARROW_TYPE_FIXED_SIZE_LIST:
+      return private_data->layout.child_size_elements > 0 &&
+             ArrowArrayAppendNullMayReachRunEndEncoded(dst->children[0]);
+    case NANOARROW_TYPE_STRUCT:
+    case NANOARROW_TYPE_SPARSE_UNION:
+      for (int64_t i = 0; i < dst->n_children; i++) {
+        if (ArrowArrayAppendNullMayReachRunEndEncoded(dst->children[i])) {
+          return 1;
+        }
+      }
+      return 0;
+    case NANOARROW_TYPE_DENSE_UNION:
+      return ArrowArrayAppendNullMayReachRunEndEncoded(dst->children[0]);
+    default:
+      return 0;
+  }
+}
+
+static int ArrowArrayViewHasNulls(const struct ArrowArrayView* src) {
+  if (src->length == 0) {
+    return 0;
+  }
+
+  if (src->storage_type == NANOARROW_TYPE_NA) {
+    return 1;
+  }
+
+  if (src->layout.buffer_type[0] != NANOARROW_BUFFER_TYPE_VALIDITY) {
+    return 0;
+  }
+
+  const uint8_t* validity = src->buffer_views[0].data.as_uint8;
+  return validity != NULL &&
+         ArrowBitCountSet(validity, src->offset, src->length) != src->length;
+}
+
+static ArrowErrorCode ArrowArrayCheckCanAppendStorageFromArrayView(
+    struct ArrowArray* dst, const struct ArrowArrayView* src, struct ArrowError* error) {
+  if (src->offset < 0 || src->length < 0 || src->offset > INT64_MAX - src->length) {
+    ArrowErrorSet(error,
+                  "Expected source offset and length to describe a valid int64 "
+                  "range but found %" PRId64 " and %" PRId64,
+                  src->offset, src->length);
+    return EINVAL;
+  }
+
+  if (!ArrowArrayIsInternal(dst)) {
+    ArrowErrorSet(error, "Expected destination to be an internal ArrowArray");
+    return EINVAL;
+  }
+
+  struct ArrowArrayPrivateData* private_data =
+      (struct ArrowArrayPrivateData*)dst->private_data;
+  enum ArrowType dst_type = private_data->storage_type;
+
+  if (src->storage_type == NANOARROW_TYPE_DENSE_UNION ||
+      src->storage_type == NANOARROW_TYPE_SPARSE_UNION) {
+    ArrowErrorSet(error, "Appending array views is not supported for %s",
+                  ArrowTypeString(src->storage_type));
+    return ENOTSUP;
+  }
+
+  if (!ArrowArrayCanAppendStorageType(dst_type, src->storage_type)) {
+    ArrowErrorSet(error, "Can't append %s storage to an array with %s storage",
+                  ArrowTypeString(src->storage_type), ArrowTypeString(dst_type));
+    return EINVAL;
+  }
+
+  if ((src->dictionary == NULL) != (dst->dictionary == NULL)) {
+    ArrowErrorSet(error,
+                  "Can't append storage when exactly one of source and destination "
+                  "is dictionary-encoded");
+    return EINVAL;
+  }
+
+  if (src->storage_type == NANOARROW_TYPE_NA) {
+    return NANOARROW_OK;
+  }
+
+  if (src->n_children != dst->n_children) {
+    ArrowErrorSet(error,
+                  "Expected source and destination to have the same number of "
+                  "children but found %" PRId64 " and %" PRId64,
+                  src->n_children, dst->n_children);
+    return EINVAL;
+  }
+
+  if (src->storage_type == NANOARROW_TYPE_FIXED_SIZE_LIST &&
+      dst_type == NANOARROW_TYPE_FIXED_SIZE_LIST &&
+      src->layout.child_size_elements != private_data->layout.child_size_elements) {
+    ArrowErrorSet(error,
+                  "Expected source and destination fixed-size list child sizes to "
+                  "match but found %" PRId64 " and %" PRId64,
+                  src->layout.child_size_elements,
+                  private_data->layout.child_size_elements);
+    return EINVAL;
+  }
+
+  if (src->storage_type == NANOARROW_TYPE_FIXED_SIZE_BINARY &&
+      dst_type == NANOARROW_TYPE_FIXED_SIZE_BINARY &&
+      src->layout.element_size_bits[1] != private_data->layout.element_size_bits[1]) {
+    ArrowErrorSet(error,
+                  "Expected source and destination fixed-size binary widths to "
+                  "match but found %" PRId64 " and %" PRId64 " bits",
+                  src->layout.element_size_bits[1],
+                  private_data->layout.element_size_bits[1]);
+    return EINVAL;
+  }
+
+  for (int64_t i = 0; i < src->n_children; i++) {
+    NANOARROW_RETURN_NOT_OK(ArrowArrayCheckCanAppendStorageFromArrayView(
+        dst->children[i], src->children[i], error));
+  }
+
+  return NANOARROW_OK;
+}
+
+static ArrowErrorCode ArrowArrayAppendStorageFromArrayViewRange(
+    struct ArrowArray* dst, const struct ArrowArrayView* src, int64_t offset,
+    int64_t length, struct ArrowError* error);
+
+static ArrowErrorCode ArrowArrayAppendStorageFromArrayViewElement(
+    struct ArrowArray* dst, const struct ArrowArrayView* src, int64_t i,
+    struct ArrowError* error) {
+  if (ArrowArrayViewIsNull(src, i)) {
+    NANOARROW_RETURN_NOT_OK_WITH_ERROR(ArrowArrayAppendNull(dst, 1), error);
+    return NANOARROW_OK;
+  }
+
+  switch (src->storage_type) {
+    case NANOARROW_TYPE_NA:
+      NANOARROW_RETURN_NOT_OK_WITH_ERROR(ArrowArrayAppendNull(dst, 1), error);
+      return NANOARROW_OK;
+    case NANOARROW_TYPE_BOOL:
+    case NANOARROW_TYPE_INT8:
+    case NANOARROW_TYPE_INT16:
+    case NANOARROW_TYPE_INT32:
+    case NANOARROW_TYPE_INT64:
+    case NANOARROW_TYPE_DATE32:
+    case NANOARROW_TYPE_DATE64:
+    case NANOARROW_TYPE_TIMESTAMP:
+    case NANOARROW_TYPE_TIME32:
+    case NANOARROW_TYPE_TIME64:
+    case NANOARROW_TYPE_DURATION:
+      NANOARROW_RETURN_NOT_OK_WITH_ERROR(
+          ArrowArrayAppendInt(dst, ArrowArrayViewGetIntUnsafe(src, i)), error);
+      return NANOARROW_OK;
+    case NANOARROW_TYPE_UINT8:
+    case NANOARROW_TYPE_UINT16:
+    case NANOARROW_TYPE_UINT32:
+    case NANOARROW_TYPE_UINT64:
+      NANOARROW_RETURN_NOT_OK_WITH_ERROR(
+          ArrowArrayAppendUInt(dst, ArrowArrayViewGetUIntUnsafe(src, i)), error);
+      return NANOARROW_OK;
+    case NANOARROW_TYPE_HALF_FLOAT:
+    case NANOARROW_TYPE_FLOAT:
+    case NANOARROW_TYPE_DOUBLE:
+      NANOARROW_RETURN_NOT_OK_WITH_ERROR(
+          ArrowArrayAppendDouble(dst, ArrowArrayViewGetDoubleUnsafe(src, i)), error);
+      return NANOARROW_OK;
+    case NANOARROW_TYPE_STRING:
+    case NANOARROW_TYPE_BINARY:
+    case NANOARROW_TYPE_FIXED_SIZE_BINARY:
+    case NANOARROW_TYPE_LARGE_STRING:
+    case NANOARROW_TYPE_LARGE_BINARY:
+    case NANOARROW_TYPE_BINARY_VIEW:
+    case NANOARROW_TYPE_STRING_VIEW:
+      NANOARROW_RETURN_NOT_OK_WITH_ERROR(
+          ArrowArrayAppendBytes(dst, ArrowArrayViewGetBytesUnsafe(src, i)), error);
+      return NANOARROW_OK;
+    case NANOARROW_TYPE_INTERVAL_MONTHS:
+    case NANOARROW_TYPE_INTERVAL_DAY_TIME:
+    case NANOARROW_TYPE_INTERVAL_MONTH_DAY_NANO: {
+      struct ArrowInterval interval;
+      ArrowIntervalInit(&interval, src->storage_type);
+      ArrowArrayViewGetIntervalUnsafe(src, i, &interval);
+      NANOARROW_RETURN_NOT_OK_WITH_ERROR(ArrowArrayAppendInterval(dst, &interval), error);
+      return NANOARROW_OK;
+    }
+    case NANOARROW_TYPE_STRUCT:
+      for (int64_t child_i = 0; child_i < src->n_children; child_i++) {
+        NANOARROW_RETURN_NOT_OK(ArrowArrayAppendStorageFromArrayViewRange(
+            dst->children[child_i], src->children[child_i], src->offset + i, 1, error));
+      }
+      NANOARROW_RETURN_NOT_OK_WITH_ERROR(ArrowArrayFinishElement(dst), error);
+      return NANOARROW_OK;
+    case NANOARROW_TYPE_LIST:
+    case NANOARROW_TYPE_LARGE_LIST:
+    case NANOARROW_TYPE_MAP:
+    case NANOARROW_TYPE_LIST_VIEW:
+    case NANOARROW_TYPE_LARGE_LIST_VIEW: {
+      int64_t logical_i = src->offset + i;
+      int64_t child_offset = ArrowArrayViewListChildOffset(src, logical_i);
+      int64_t child_length;
+      if (src->storage_type == NANOARROW_TYPE_LIST_VIEW) {
+        child_length = src->buffer_views[2].data.as_int32[logical_i];
+      } else if (src->storage_type == NANOARROW_TYPE_LARGE_LIST_VIEW) {
+        child_length = src->buffer_views[2].data.as_int64[logical_i];
+      } else {
+        child_length = ArrowArrayViewListChildOffset(src, logical_i + 1) - child_offset;
+      }
+
+      NANOARROW_RETURN_NOT_OK(ArrowArrayAppendStorageFromArrayViewRange(
+          dst->children[0], src->children[0], child_offset, child_length, error));
+      NANOARROW_RETURN_NOT_OK_WITH_ERROR(ArrowArrayFinishElement(dst), error);
+      return NANOARROW_OK;
+    }
+    case NANOARROW_TYPE_FIXED_SIZE_LIST: {
+      int64_t child_offset = (src->offset + i) * src->layout.child_size_elements;
+      NANOARROW_RETURN_NOT_OK(ArrowArrayAppendStorageFromArrayViewRange(
+          dst->children[0], src->children[0], child_offset,
+          src->layout.child_size_elements, error));
+      NANOARROW_RETURN_NOT_OK_WITH_ERROR(ArrowArrayFinishElement(dst), error);
+      return NANOARROW_OK;
+    }
+    case NANOARROW_TYPE_DECIMAL32:
+    case NANOARROW_TYPE_DECIMAL64:
+    case NANOARROW_TYPE_DECIMAL128:
+    case NANOARROW_TYPE_DECIMAL256:
+    case NANOARROW_TYPE_DENSE_UNION:
+    case NANOARROW_TYPE_SPARSE_UNION:
+    case NANOARROW_TYPE_RUN_END_ENCODED:
+    case NANOARROW_TYPE_UNINITIALIZED:
+    default:
+      ArrowErrorSet(error, "Appending array views is not supported for %s",
+                    ArrowTypeString(src->storage_type));
+      return ENOTSUP;
+  }
+}
+
+static int ArrowArrayCanAppendFixedWidthStorage(struct ArrowArray* dst,
+                                                const struct ArrowArrayView* src) {
+  struct ArrowArrayPrivateData* private_data =
+      (struct ArrowArrayPrivateData*)dst->private_data;
+  return private_data->storage_type == src->storage_type && dst->n_buffers == 2 &&
+         src->n_children == 0 &&
+         src->layout.buffer_type[1] == NANOARROW_BUFFER_TYPE_DATA &&
+         src->layout.element_size_bits[1] > 0 &&
+         src->layout.element_size_bits[1] % 8 == 0;
+}
+
+static int ArrowArrayCanAppendStructStorage(struct ArrowArray* dst,
+                                            const struct ArrowArrayView* src) {
+  struct ArrowArrayPrivateData* private_data =
+      (struct ArrowArrayPrivateData*)dst->private_data;
+  return private_data->storage_type == NANOARROW_TYPE_STRUCT &&
+         src->storage_type == NANOARROW_TYPE_STRUCT;
+}
+
+static ArrowErrorCode ArrowArrayAppendValidityFromArrayView(
+    struct ArrowArray* dst, const struct ArrowArrayView* src, struct ArrowError* error) {
+  struct ArrowBitmap* dst_validity = ArrowArrayValidityBitmap(dst);
+  const uint8_t* src_validity = src->buffer_views[0].data.as_uint8;
+  if (src_validity == NULL && dst_validity->buffer.data == NULL) {
+    return NANOARROW_OK;
+  }
+
+  if (dst_validity->buffer.data == NULL) {
+    NANOARROW_RETURN_NOT_OK_WITH_ERROR(ArrowBitmapAppend(dst_validity, 1, dst->length),
+                                       error);
+  }
+
+  if (src_validity == NULL) {
+    NANOARROW_RETURN_NOT_OK_WITH_ERROR(ArrowBitmapAppend(dst_validity, 1, src->length),
+                                       error);
+    return NANOARROW_OK;
+  }
+
+  NANOARROW_RETURN_NOT_OK_WITH_ERROR(ArrowBitmapReserve(dst_validity, src->length),
+                                     error);
+  int8_t validity[1024] = {0};
+  for (int64_t offset = 0; offset < src->length;) {
+    int64_t remaining = src->length - offset;
+    int64_t chunk_size =
+        remaining < (int64_t)sizeof(validity) ? remaining : (int64_t)sizeof(validity);
+    ArrowBitsUnpackInt8(src_validity, src->offset + offset, chunk_size, validity);
+    ArrowBitmapAppendInt8Unsafe(dst_validity, validity, chunk_size);
+    offset += chunk_size;
+  }
+
+  return NANOARROW_OK;
+}
+
+static ArrowErrorCode ArrowArrayAppendFixedWidthStorageFromArrayView(
+    struct ArrowArray* dst, const struct ArrowArrayView* src, struct ArrowError* error) {
+  if (src->length == 0) {
+    return NANOARROW_OK;
+  }
+
+  int64_t element_size_bytes = src->layout.element_size_bits[1] / 8;
+  if (src->offset > INT64_MAX / element_size_bytes ||
+      src->length > INT64_MAX / element_size_bytes) {
+    ArrowErrorSet(error,
+                  "Expected fixed-width append size to fit in int64 but found "
+                  "element size %" PRId64 ", offset %" PRId64 ", and length %" PRId64,
+                  element_size_bytes, src->offset, src->length);
+    return EOVERFLOW;
+  }
+
+  int64_t src_offset_bytes = src->offset * element_size_bytes;
+  int64_t src_size_bytes = src->length * element_size_bytes;
+  if (src->buffer_views[1].data.as_uint8 == NULL ||
+      src_offset_bytes > src->buffer_views[1].size_bytes ||
+      src_size_bytes > src->buffer_views[1].size_bytes - src_offset_bytes) {
+    ArrowErrorSet(error,
+                  "Expected fixed-width source buffer to contain %" PRId64
+                  " bytes at offset %" PRId64 " but its size is %" PRId64,
+                  src_size_bytes, src_offset_bytes, src->buffer_views[1].size_bytes);
+    return EINVAL;
+  }
+
+  NANOARROW_RETURN_NOT_OK(ArrowArrayAppendValidityFromArrayView(dst, src, error));
+
+  NANOARROW_RETURN_NOT_OK_WITH_ERROR(
+      ArrowBufferAppend(ArrowArrayBuffer(dst, 1),
+                        src->buffer_views[1].data.as_uint8 + src_offset_bytes,
+                        src_size_bytes),
+      error);
+
+  if (src->buffer_views[0].data.as_uint8 != NULL) {
+    dst->null_count += src->length - ArrowBitCountSet(src->buffer_views[0].data.as_uint8,
+                                                      src->offset, src->length);
+  }
+  dst->length += src->length;
+  return NANOARROW_OK;
+}
+
+static ArrowErrorCode ArrowArrayAppendStructStorageFromArrayView(
+    struct ArrowArray* dst, const struct ArrowArrayView* src, struct ArrowError* error) {
+  for (int64_t i = 0; i < src->n_children; i++) {
+    NANOARROW_RETURN_NOT_OK(ArrowArrayAppendStorageFromArrayViewRange(
+        dst->children[i], src->children[i], src->offset, src->length, error));
+  }
+
+  NANOARROW_RETURN_NOT_OK(ArrowArrayAppendValidityFromArrayView(dst, src, error));
+  if (src->buffer_views[0].data.as_uint8 != NULL) {
+    dst->null_count += src->length - ArrowBitCountSet(src->buffer_views[0].data.as_uint8,
+                                                      src->offset, src->length);
+  }
+  dst->length += src->length;
+  return NANOARROW_OK;
+}
+
+static int64_t ArrowArrayViewResolveRun(const struct ArrowArrayView* run_ends,
+                                        int64_t logical_offset) {
+  if (run_ends->length <= 1) {
+    return 0;
+  }
+
+  switch (run_ends->storage_type) {
+    case NANOARROW_TYPE_INT32:
+      return ArrowResolveChunk32(
+          (int32_t)(logical_offset + 1),
+          run_ends->buffer_views[1].data.as_int32 + run_ends->offset, 0,
+          (int32_t)run_ends->length);
+    case NANOARROW_TYPE_INT64:
+      return ArrowResolveChunk64(
+          logical_offset + 1, run_ends->buffer_views[1].data.as_int64 + run_ends->offset,
+          0, run_ends->length);
+    case NANOARROW_TYPE_INT16:
+      return ArrowResolveChunk16(
+          (int16_t)(logical_offset + 1),
+          run_ends->buffer_views[1].data.as_int16 + run_ends->offset, 0,
+          (int16_t)run_ends->length);
+    default:
+      return 0;
+  }
+}
+
+static ArrowErrorCode ArrowArrayAppendStorageFromArrayViewRange(
+    struct ArrowArray* dst, const struct ArrowArrayView* src, int64_t offset,
+    int64_t length, struct ArrowError* error) {
+  // Note: src_slice must not be freed; it is a convenience to avoid repeatedly
+  // composing offset and length on top of src in internal calls.
+  struct ArrowArrayView src_slice = *src;
+  if (offset < 0 || src->offset < 0 || offset > INT64_MAX - src->offset) {
+    ArrowErrorSet(error,
+                  "Expected source offset and range offset to describe a valid "
+                  "int64 offset but found %" PRId64 " and %" PRId64,
+                  src->offset, offset);
+    return EINVAL;
+  }
+
+  src_slice.offset = src->offset + offset;
+  src_slice.length = length;
+  src = &src_slice;
+
+  NANOARROW_RETURN_NOT_OK(ArrowArrayCheckCanAppendStorageFromArrayView(dst, src, error));
+
+  struct ArrowArrayPrivateData* private_data =
+      (struct ArrowArrayPrivateData*)dst->private_data;
+  // Exact struct-to-struct appends copy child storage in bulk, including storage
+  // beneath null parent slots. Other null appends use ArrowArrayAppendNull(), whose
+  // empty child values cannot represent run-end encoded storage.
+  if (!(src->storage_type == NANOARROW_TYPE_STRUCT &&
+        private_data->storage_type == NANOARROW_TYPE_STRUCT) &&
+      ArrowArrayAppendNullMayReachRunEndEncoded(dst) && ArrowArrayViewHasNulls(src)) {
+    ArrowErrorSet(error,
+                  "Can't append null storage to an array whose null representation "
+                  "requires appending to run-end encoded storage");
+    return EINVAL;
+  }
+
+  if (ArrowArrayCanAppendFixedWidthStorage(dst, src)) {
+    return ArrowArrayAppendFixedWidthStorageFromArrayView(dst, src, error);
+  }
+
+  if (ArrowArrayCanAppendStructStorage(dst, src)) {
+    return ArrowArrayAppendStructStorageFromArrayView(dst, src, error);
+  }
+
+  if (src->storage_type == NANOARROW_TYPE_RUN_END_ENCODED) {
+    if (src->length == 0) {
+      return NANOARROW_OK;
+    }
+
+    const struct ArrowArrayView* run_ends = src->children[0];
+    if (run_ends->length == 0) {
+      ArrowErrorSet(error,
+                    "Expected a non-empty run ends array for a non-empty "
+                    "run-end encoded array");
+      return EINVAL;
+    }
+
+    if (dst->length > INT64_MAX - src->length) {
+      ArrowErrorSet(error,
+                    "Expected run-end encoded destination length plus source length "
+                    "to fit in int64 but found %" PRId64 " and %" PRId64,
+                    dst->length, src->length);
+      return EOVERFLOW;
+    }
+
+    int64_t first_run = ArrowArrayViewResolveRun(run_ends, src->offset);
+    int64_t slice_end = src->offset + src->length;
+    int64_t run_end_offset = dst->length;
+    for (int64_t i = first_run; i < run_ends->length; i++) {
+      int64_t src_run_end = ArrowArrayViewGetIntUnsafe(run_ends, i);
+      int64_t clipped_run_end = src_run_end < slice_end ? src_run_end : slice_end;
+      int64_t dst_run_end = run_end_offset + clipped_run_end - src->offset;
+      NANOARROW_RETURN_NOT_OK_WITH_ERROR(
+          ArrowArrayAppendInt(dst->children[0], dst_run_end), error);
+      NANOARROW_RETURN_NOT_OK(ArrowArrayAppendStorageFromArrayViewRange(
+          dst->children[1], src->children[1], i, 1, error));
+      if (src_run_end >= slice_end) {
+        break;
+      }
+    }
+    dst->length += src->length;
+    return NANOARROW_OK;
+  }
+
+  for (int64_t i = 0; i < src->length; i++) {
+    NANOARROW_RETURN_NOT_OK(
+        ArrowArrayAppendStorageFromArrayViewElement(dst, src, i, error));
+  }
+  return NANOARROW_OK;
+}
+
+ArrowErrorCode ArrowArrayAppendStorageFromArrayView(struct ArrowArray* dst,
+                                                    const struct ArrowArrayView* src,
+                                                    struct ArrowError* error) {
+  return ArrowArrayAppendStorageFromArrayViewRange(dst, src, 0, src->length, error);
 }
 
 static ArrowErrorCode ArrowArraySetStorageType(struct ArrowArray* array,
@@ -2582,7 +3434,7 @@ ArrowErrorCode ArrowArrayAllocateChildren(struct ArrowArray* array, int64_t n_ch
     return ENOMEM;
   }
 
-  memset(array->children, 0, n_children * sizeof(struct ArrowArray*));
+  memset(array->children, 0, _ArrowInt64ToSizeT(n_children) * sizeof(struct ArrowArray*));
 
   for (int64_t i = 0; i < n_children; i++) {
     array->children[i] = (struct ArrowArray*)ArrowMalloc(sizeof(struct ArrowArray));
@@ -2670,6 +3522,15 @@ static ArrowErrorCode ArrowArrayViewInitFromArray(struct ArrowArrayView* array_v
   array_view->buffer_views[1].size_bytes = private_data->buffers[0].size_bytes;
   array_view->buffer_views[2].data.as_uint8 = private_data->buffers[1].data;
   array_view->buffer_views[2].size_bytes = private_data->buffers[1].size_bytes;
+
+  // As in ArrowArrayViewSetArray(), point at the variadic buffers and their sizes so
+  // that the values of a binary view or string view array can be validated
+  if (private_data->storage_type == NANOARROW_TYPE_STRING_VIEW ||
+      private_data->storage_type == NANOARROW_TYPE_BINARY_VIEW) {
+    array_view->n_variadic_buffers = private_data->n_variadic_buffers;
+    array_view->variadic_buffers = array->buffers + NANOARROW_BINARY_VIEW_FIXED_BUFFERS;
+    array_view->variadic_buffer_sizes = (int64_t*)array->buffers[array->n_buffers - 1];
+  }
 
   int result = ArrowArrayViewAllocateChildren(array_view, array->n_children);
   if (result != NANOARROW_OK) {
@@ -2761,6 +3622,21 @@ static ArrowErrorCode ArrowArrayFinalizeBuffers(struct ArrowArray* array) {
     }
 
     struct ArrowBuffer* buffer = ArrowArrayBuffer(array, i);
+
+    // An offsets buffer holds length + 1 offsets even for an empty array, and the C
+    // data interface carries no buffer sizes, so consumers read offsets[0]
+    // unconditionally. IPC permits a zero-length offsets buffer for an empty array
+    // (nanoarrow's encoder writes one), which would otherwise be exported as a pointer
+    // to no valid bytes (or into a neighbouring part of a shared message body).
+    if (private_data->layout.buffer_type[i] == NANOARROW_BUFFER_TYPE_DATA_OFFSET &&
+        array->length == 0 && buffer->size_bytes == 0) {
+      ArrowBufferReset(buffer);
+      int64_t zero = 0;
+      NANOARROW_RETURN_NOT_OK(ArrowBufferAppend(
+          buffer, &zero, private_data->layout.element_size_bits[i] / 8));
+      continue;
+    }
+
     if (buffer->data == NULL) {
       NANOARROW_RETURN_NOT_OK((ArrowBufferReserve(buffer, 1)));
     }
@@ -2856,6 +3732,172 @@ ArrowErrorCode ArrowArrayFinishBuilding(struct ArrowArray* array,
 ArrowErrorCode ArrowArrayFinishBuildingDefault(struct ArrowArray* array,
                                                struct ArrowError* error) {
   return ArrowArrayFinishBuilding(array, NANOARROW_VALIDATION_LEVEL_DEFAULT, error);
+}
+
+static int ArrowArrayIsShared(struct ArrowArray* array) {
+  if (!ArrowArrayIsInternal(array)) {
+    return 0;
+  }
+
+  for (int64_t i = 0; i < array->n_buffers; i++) {
+    struct ArrowBuffer* buffer = ArrowArrayBuffer(array, i);
+    if (buffer->data != NULL && !ArrowIsSharedBuffer(buffer)) {
+      return 0;
+    }
+  }
+
+  for (int64_t i = 0; i < array->n_children; i++) {
+    if (!ArrowArrayIsShared(array->children[i])) {
+      return 0;
+    }
+  }
+
+  if (array->dictionary != NULL && !ArrowArrayIsShared(array->dictionary)) {
+    return 0;
+  }
+
+  return 1;
+}
+
+static ArrowErrorCode ArrowArrayMoveSharedInternal(struct ArrowArray* src,
+                                                   struct ArrowArray* dst) {
+  if (ArrowArrayIsShared(src)) {
+    ArrowArrayMove(src, dst);
+    return NANOARROW_OK;
+  }
+
+  NANOARROW_RETURN_NOT_OK(ArrowArrayInitFromType(dst, NANOARROW_TYPE_UNINITIALIZED));
+
+  // Allocate children and move source children to dst children
+  NANOARROW_RETURN_NOT_OK(ArrowArrayAllocateChildren(dst, src->n_children));
+  for (int64_t i = 0; i < src->n_children; i++) {
+    NANOARROW_RETURN_NOT_OK(
+        ArrowArrayMoveSharedInternal(src->children[i], dst->children[i]));
+  }
+
+  // Allocate dictionary if needed and move source dictionary to dst dictionary
+  if (src->dictionary != NULL) {
+    NANOARROW_RETURN_NOT_OK(ArrowArrayAllocateDictionary(dst));
+    NANOARROW_RETURN_NOT_OK(
+        ArrowArrayMoveSharedInternal(src->dictionary, dst->dictionary));
+  }
+
+  // We might need some more buffers if we are shallowly copying a string/binary view
+  if (src->n_buffers > 3) {
+    if (src->n_buffers > INT_MAX) {
+      return EINVAL;
+    }
+
+    NANOARROW_RETURN_NOT_OK(
+        ArrowArrayAddVariadicBuffers(dst, (int32_t)src->n_buffers - 3));
+  }
+
+  // Move src into a shared array and set dst's buffers using the ref-counted version
+  struct ArrowSharedArray shared_array;
+  NANOARROW_RETURN_NOT_OK(ArrowSharedArrayInit(&shared_array, src));
+
+  for (int64_t i = 0; i < src->n_buffers; i++) {
+    struct ArrowBuffer* dst_buffer = ArrowArrayBuffer(dst, i);
+    ArrowErrorCode result = ArrowSharedArrayBuffer(&shared_array, i, dst_buffer);
+    if (result != NANOARROW_OK) {
+      ArrowSharedArrayRelease(&shared_array);
+      return result;
+    }
+  }
+
+  ArrowSharedArrayRelease(&shared_array);
+
+  dst->n_buffers = src->n_buffers;
+  dst->length = src->length;
+  dst->null_count = src->null_count;
+  dst->offset = src->offset;
+
+  // Flush internal buffer pointers to array->buffers
+  NANOARROW_RETURN_NOT_OK(ArrowArrayFlushInternalPointers(dst));
+
+  return NANOARROW_OK;
+}
+
+static ArrowErrorCode ArrowArrayCloneSharedInternal(struct ArrowArray* src,
+                                                    struct ArrowArray* dst) {
+  NANOARROW_RETURN_NOT_OK(ArrowArrayInitFromType(dst, NANOARROW_TYPE_UNINITIALIZED));
+
+  // Allocate children and clone source children to dst children
+  NANOARROW_RETURN_NOT_OK(ArrowArrayAllocateChildren(dst, src->n_children));
+  for (int64_t i = 0; i < src->n_children; i++) {
+    NANOARROW_RETURN_NOT_OK(
+        ArrowArrayCloneSharedInternal(src->children[i], dst->children[i]));
+  }
+
+  // Allocate dictionary if needed and clone source dictionary to dst dictionary
+  if (src->dictionary != NULL) {
+    NANOARROW_RETURN_NOT_OK(ArrowArrayAllocateDictionary(dst));
+    NANOARROW_RETURN_NOT_OK(
+        ArrowArrayCloneSharedInternal(src->dictionary, dst->dictionary));
+  }
+
+  // We might need some more buffers if we are shallowly copying a string/binary view
+  if (src->n_buffers > 3) {
+    if (src->n_buffers > INT_MAX) {
+      return EINVAL;
+    }
+
+    NANOARROW_RETURN_NOT_OK(
+        ArrowArrayAddVariadicBuffers(dst, (int32_t)src->n_buffers - 3));
+  }
+
+  for (int64_t i = 0; i < src->n_buffers; i++) {
+    struct ArrowBuffer* src_buffer = ArrowArrayBuffer(src, i);
+    struct ArrowBuffer* dst_buffer = ArrowArrayBuffer(dst, i);
+    NANOARROW_RETURN_NOT_OK(ArrowSharedBufferClone(src_buffer, dst_buffer));
+  }
+
+  dst->n_buffers = src->n_buffers;
+  dst->length = src->length;
+  dst->null_count = src->null_count;
+  dst->offset = src->offset;
+
+  // Flush internal buffer pointers to array->buffers
+  NANOARROW_RETURN_NOT_OK(ArrowArrayFlushInternalPointers(dst));
+
+  return NANOARROW_OK;
+}
+
+ArrowErrorCode ArrowArrayMoveShared(struct ArrowArray* array, struct ArrowArray* shared) {
+  struct ArrowArray tmp;
+  tmp.release = NULL;
+  ArrowErrorCode result = ArrowArrayMoveSharedInternal(array, shared);
+  if (result != NANOARROW_OK) {
+    // On failure, release the temporary output
+    if (tmp.release != NULL) {
+      ArrowArrayRelease(&tmp);
+    }
+
+    // Because this operation may have partially moved the input array at this point
+    // we also have to release it on failure to be predictable. These failures are
+    // usually failed heap allocations and are difficult to trigger in practice.
+    if (array->release != NULL) {
+      ArrowArrayRelease(array);
+    }
+  }
+
+  return result;
+}
+
+ArrowErrorCode ArrowArrayCloneShared(struct ArrowArray* shared,
+                                     struct ArrowArray* array) {
+  if (!ArrowArrayIsShared(shared)) {
+    return EINVAL;
+  }
+
+  struct ArrowArray tmp;
+  tmp.release = NULL;
+  ArrowErrorCode result = ArrowArrayCloneSharedInternal(shared, array);
+  if (result != NANOARROW_OK && tmp.release != NULL) {
+    ArrowArrayRelease(&tmp);
+  }
+
+  return result;
 }
 
 void ArrowArrayViewInitFromType(struct ArrowArrayView* array_view,
@@ -3163,9 +4205,21 @@ static int ArrowArrayViewValidateMinimal(struct ArrowArrayView* array_view,
   // unknown, assign the buffer size; otherwise, validate it.
   int64_t offset_plus_length = array_view->offset + array_view->length;
 
-  // Only loop over the first two buffers because the size of the third buffer
-  // is always data dependent for all current Arrow types.
-  for (int i = 0; i < 2; i++) {
+  // List views also have a fixed-size buffer containing element sizes.
+  const int n_buffers =
+      array_view->layout.buffer_type[2] == NANOARROW_BUFFER_TYPE_SIZE ? 3 : 2;
+  for (int i = 0; i < n_buffers; i++) {
+    // Ensure that the buffer sizes calculated below fit within an int64 (the largest
+    // is the element size in bits times offset + length + 1, rounded up to bytes)
+    int64_t element_size_bits = array_view->layout.element_size_bits[i];
+    if (element_size_bits > 0 &&
+        offset_plus_length > (INT64_MAX - 8) / element_size_bits - 1) {
+      ArrowErrorSet(error,
+                    "Offset + length of %" PRId64 " is too large for %s array buffer %d",
+                    offset_plus_length, ArrowTypeString(array_view->storage_type), i);
+      return EINVAL;
+    }
+
     int64_t element_size_bytes = array_view->layout.element_size_bits[i] / 8;
     // Initialize with a value that will cause an error if accidentally used uninitialized
     // Need to suppress the clang-tidy warning because gcc warns for possible use
@@ -3174,7 +4228,8 @@ static int ArrowArrayViewValidateMinimal(struct ArrowArrayView* array_view,
 
     switch (array_view->layout.buffer_type[i]) {
       case NANOARROW_BUFFER_TYPE_VALIDITY:
-        if (array_view->null_count == 0 && array_view->buffer_views[i].size_bytes == 0) {
+        // Allow a missing validity buffer unless null_count > 0
+        if (array_view->null_count <= 0 && array_view->buffer_views[i].size_bytes == 0) {
           continue;
         }
 
@@ -3270,6 +4325,14 @@ static int ArrowArrayViewValidateMinimal(struct ArrowArrayView* array_view,
       break;
 
     case NANOARROW_TYPE_FIXED_SIZE_LIST:
+      if (array_view->layout.child_size_elements > 0 &&
+          offset_plus_length > INT64_MAX / array_view->layout.child_size_elements) {
+        ArrowErrorSet(error,
+                      "Offset + length of %" PRId64
+                      " is too large for fixed_size_list array with list size %" PRId64,
+                      offset_plus_length, array_view->layout.child_size_elements);
+        return EINVAL;
+      }
       child_min_length = (array_view->offset + array_view->length) *
                          array_view->layout.child_size_elements;
       if (array_view->children[0]->length < child_min_length) {
@@ -3364,6 +4427,49 @@ static int ArrowArrayViewValidateMinimal(struct ArrowArrayView* array_view,
   return NANOARROW_OK;
 }
 
+// Like ArrowArrayViewGetIntUnsafe() for the integer types, but without assuming
+// that the data buffer is aligned to the element size: the C Data interface
+// allows unaligned buffers
+static int64_t ArrowArrayViewGetIntUnaligned(const struct ArrowArrayView* array_view,
+                                             int64_t i) {
+  const uint8_t* data = array_view->buffer_views[1].data.as_uint8;
+  i += array_view->offset;
+  switch (array_view->storage_type) {
+    case NANOARROW_TYPE_INT64: {
+      int64_t value;
+      memcpy(&value, data + i * sizeof(value), sizeof(value));
+      return value;
+    }
+    case NANOARROW_TYPE_UINT64: {
+      uint64_t value;
+      memcpy(&value, data + i * sizeof(value), sizeof(value));
+      return (int64_t)value;
+    }
+    case NANOARROW_TYPE_INT32: {
+      int32_t value;
+      memcpy(&value, data + i * sizeof(value), sizeof(value));
+      return value;
+    }
+    case NANOARROW_TYPE_UINT32: {
+      uint32_t value;
+      memcpy(&value, data + i * sizeof(value), sizeof(value));
+      return value;
+    }
+    case NANOARROW_TYPE_INT16: {
+      int16_t value;
+      memcpy(&value, data + i * sizeof(value), sizeof(value));
+      return value;
+    }
+    case NANOARROW_TYPE_UINT16: {
+      uint16_t value;
+      memcpy(&value, data + i * sizeof(value), sizeof(value));
+      return value;
+    }
+    default:
+      return ArrowArrayViewGetIntUnsafe(array_view, i - array_view->offset);
+  }
+}
+
 static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
                                          struct ArrowError* error) {
   // Perform minimal validation. This will validate or assign
@@ -3380,15 +4486,20 @@ static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
   switch (array_view->storage_type) {
     case NANOARROW_TYPE_STRING:
     case NANOARROW_TYPE_BINARY:
-      if (array_view->buffer_views[1].size_bytes != 0) {
-        first_offset = array_view->buffer_views[1].data.as_int32[array_view->offset];
+      // A zero-length array may have an offsets buffer that is too short to
+      // hold one offset: only read offsets from a buffer that holds them
+      if (array_view->buffer_views[1].size_bytes >=
+          (offset_plus_length + 1) * (int64_t)sizeof(int32_t)) {
+        first_offset = ArrowBufferViewGetInt32Unsafe(&array_view->buffer_views[1],
+                                                     array_view->offset);
         if (first_offset < 0) {
           ArrowErrorSet(error, "Expected first offset >= 0 but found %" PRId64,
                         first_offset);
           return EINVAL;
         }
 
-        last_offset = array_view->buffer_views[1].data.as_int32[offset_plus_length];
+        last_offset = ArrowBufferViewGetInt32Unsafe(&array_view->buffer_views[1],
+                                                    offset_plus_length);
         if (last_offset < 0) {
           ArrowErrorSet(error, "Expected last offset >= 0 but found %" PRId64,
                         last_offset);
@@ -3416,15 +4527,20 @@ static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
 
     case NANOARROW_TYPE_LARGE_STRING:
     case NANOARROW_TYPE_LARGE_BINARY:
-      if (array_view->buffer_views[1].size_bytes != 0) {
-        first_offset = array_view->buffer_views[1].data.as_int64[array_view->offset];
+      // A zero-length array may have an offsets buffer that is too short to
+      // hold one offset: only read offsets from a buffer that holds them
+      if (array_view->buffer_views[1].size_bytes >=
+          (offset_plus_length + 1) * (int64_t)sizeof(int64_t)) {
+        first_offset = ArrowBufferViewGetInt64Unsafe(&array_view->buffer_views[1],
+                                                     array_view->offset);
         if (first_offset < 0) {
           ArrowErrorSet(error, "Expected first offset >= 0 but found %" PRId64,
                         first_offset);
           return EINVAL;
         }
 
-        last_offset = array_view->buffer_views[1].data.as_int64[offset_plus_length];
+        last_offset = ArrowBufferViewGetInt64Unsafe(&array_view->buffer_views[1],
+                                                    offset_plus_length);
         if (last_offset < 0) {
           ArrowErrorSet(error, "Expected last offset >= 0 but found %" PRId64,
                         last_offset);
@@ -3465,15 +4581,20 @@ static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
 
     case NANOARROW_TYPE_LIST:
     case NANOARROW_TYPE_MAP:
-      if (array_view->buffer_views[1].size_bytes != 0) {
-        first_offset = array_view->buffer_views[1].data.as_int32[array_view->offset];
+      // A zero-length array may have an offsets buffer that is too short to
+      // hold one offset: only read offsets from a buffer that holds them
+      if (array_view->buffer_views[1].size_bytes >=
+          (offset_plus_length + 1) * (int64_t)sizeof(int32_t)) {
+        first_offset = ArrowBufferViewGetInt32Unsafe(&array_view->buffer_views[1],
+                                                     array_view->offset);
         if (first_offset < 0) {
           ArrowErrorSet(error, "Expected first offset >= 0 but found %" PRId64,
                         first_offset);
           return EINVAL;
         }
 
-        last_offset = array_view->buffer_views[1].data.as_int32[offset_plus_length];
+        last_offset = ArrowBufferViewGetInt32Unsafe(&array_view->buffer_views[1],
+                                                    offset_plus_length);
         if (last_offset < 0) {
           ArrowErrorSet(error, "Expected last offset >= 0 but found %" PRId64,
                         last_offset);
@@ -3493,15 +4614,20 @@ static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
       break;
 
     case NANOARROW_TYPE_LARGE_LIST:
-      if (array_view->buffer_views[1].size_bytes != 0) {
-        first_offset = array_view->buffer_views[1].data.as_int64[array_view->offset];
+      // A zero-length array may have an offsets buffer that is too short to
+      // hold one offset: only read offsets from a buffer that holds them
+      if (array_view->buffer_views[1].size_bytes >=
+          (offset_plus_length + 1) * (int64_t)sizeof(int64_t)) {
+        first_offset = ArrowBufferViewGetInt64Unsafe(&array_view->buffer_views[1],
+                                                     array_view->offset);
         if (first_offset < 0) {
           ArrowErrorSet(error, "Expected first offset >= 0 but found %" PRId64,
                         first_offset);
           return EINVAL;
         }
 
-        last_offset = array_view->buffer_views[1].data.as_int64[offset_plus_length];
+        last_offset = ArrowBufferViewGetInt64Unsafe(&array_view->buffer_views[1],
+                                                    offset_plus_length);
         if (last_offset < 0) {
           ArrowErrorSet(error, "Expected last offset >= 0 but found %" PRId64,
                         last_offset);
@@ -3526,7 +4652,7 @@ static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
         break;
       }
 
-      int64_t first_run_end = ArrowArrayViewGetIntUnsafe(run_ends_view, 0);
+      int64_t first_run_end = ArrowArrayViewGetIntUnaligned(run_ends_view, 0);
       if (first_run_end < 1) {
         ArrowErrorSet(
             error,
@@ -3537,7 +4663,7 @@ static int ArrowArrayViewValidateDefault(struct ArrowArrayView* array_view,
 
       // offset + length < INT64_MAX is checked in ArrowArrayViewValidateMinimal()
       int64_t last_run_end =
-          ArrowArrayViewGetIntUnsafe(run_ends_view, run_ends_view->length - 1);
+          ArrowArrayViewGetIntUnaligned(run_ends_view, run_ends_view->length - 1);
       if (last_run_end < offset_plus_length) {
         ArrowErrorSet(error,
                       "Last run end is %" PRId64 " but it should be >= (%" PRId64
@@ -3598,7 +4724,8 @@ static int ArrowAssertIncreasingInt32(struct ArrowBufferView view,
   }
 
   for (int64_t i = 1; i < view.size_bytes / (int64_t)sizeof(int32_t); i++) {
-    if (view.data.as_int32[i] < view.data.as_int32[i - 1]) {
+    if (ArrowBufferViewGetInt32Unsafe(&view, i) <
+        ArrowBufferViewGetInt32Unsafe(&view, i - 1)) {
       ArrowErrorSet(error, "[%" PRId64 "] Expected element size >= 0", i);
       return EINVAL;
     }
@@ -3614,7 +4741,8 @@ static int ArrowAssertIncreasingInt64(struct ArrowBufferView view,
   }
 
   for (int64_t i = 1; i < view.size_bytes / (int64_t)sizeof(int64_t); i++) {
-    if (view.data.as_int64[i] < view.data.as_int64[i - 1]) {
+    if (ArrowBufferViewGetInt64Unsafe(&view, i) <
+        ArrowBufferViewGetInt64Unsafe(&view, i - 1)) {
       ArrowErrorSet(error, "[%" PRId64 "] Expected element size >= 0", i);
       return EINVAL;
     }
@@ -3659,6 +4787,240 @@ static int ArrowAssertInt8In(struct ArrowBufferView view, const int8_t* values,
   return NANOARROW_OK;
 }
 
+// The byte ranges below implement the grammar in RFC 3629, Section 4:
+// https://www.rfc-editor.org/rfc/rfc3629.html#section-4
+// Returns the length of the longest prefix of data that is valid UTF-8, so
+// data is valid UTF-8 if and only if the result is size_bytes. Overlong encodings,
+// surrogates (U+D800 to U+DFFF), code points above U+10FFFF, stray continuation bytes
+// and truncated sequences are all invalid.
+static int64_t ArrowUtf8ValidPrefix(const uint8_t* data, int64_t size_bytes) {
+  int64_t i = 0;
+  while (i < size_bytes) {
+    const uint8_t lead = data[i];
+
+    if (lead < 0x80) {
+      // After an ASCII byte, skip any further ASCII eight bytes at a time
+      i++;
+      while (size_bytes - i >= 8) {
+        uint64_t word;
+        memcpy(&word, data + i, sizeof(word));
+        if ((word & 0x8080808080808080ULL) != 0) {
+          break;
+        }
+        i += 8;
+      }
+      continue;
+    }
+
+    if (lead < 0xE0) {
+      // Two bytes (U+0080 to U+07FF); 0xC0 and 0xC1 would be overlong
+      if (lead < 0xC2 || size_bytes - i < 2 || (data[i + 1] & 0xC0) != 0x80) {
+        return i;
+      }
+      i += 2;
+      continue;
+    }
+
+    if (lead < 0xF0) {
+      // Three bytes (U+0800 to U+FFFF), excluding overlong encodings (0xE0 followed
+      // by less than 0xA0) and surrogates (0xED followed by 0xA0 or more)
+      if (size_bytes - i < 3) {
+        return i;
+      }
+      const uint8_t second = data[i + 1];
+      const uint8_t second_min = lead == 0xE0 ? 0xA0 : 0x80;
+      const uint8_t second_max = lead == 0xED ? 0x9F : 0xBF;
+      if (second < second_min || second > second_max || (data[i + 2] & 0xC0) != 0x80) {
+        return i;
+      }
+      i += 3;
+      continue;
+    }
+
+    // Four bytes (U+10000 to U+10FFFF), excluding overlong encodings (0xF0 followed by
+    // less than 0x90) and code points above U+10FFFF (0xF4 followed by 0x90 or more, or
+    // a lead byte above 0xF4)
+    if (lead > 0xF4 || size_bytes - i < 4) {
+      return i;
+    }
+    const uint8_t second = data[i + 1];
+    const uint8_t second_min = lead == 0xF0 ? 0x90 : 0x80;
+    const uint8_t second_max = lead == 0xF4 ? 0x8F : 0xBF;
+    if (second < second_min || second > second_max || (data[i + 2] & 0xC0) != 0x80 ||
+        (data[i + 3] & 0xC0) != 0x80) {
+      return i;
+    }
+    i += 4;
+  }
+
+  return size_bytes;
+}
+
+static int64_t ArrowArrayViewGetOffsetUnsafe(const struct ArrowArrayView* array_view,
+                                             int64_t i) {
+  if (array_view->layout.element_size_bits[1] == 32) {
+    return ArrowBufferViewGetInt32Unsafe(&array_view->buffer_views[1], i);
+  } else {
+    return ArrowBufferViewGetInt64Unsafe(&array_view->buffer_views[1], i);
+  }
+}
+
+static int ArrowArrayViewValidateUtf8Element(const struct ArrowArrayView* array_view,
+                                             int64_t i, const uint8_t* value,
+                                             int64_t size_bytes,
+                                             struct ArrowError* error) {
+  if (size_bytes == 0) {
+    return NANOARROW_OK;
+  }
+
+  int64_t valid_bytes = ArrowUtf8ValidPrefix(value, size_bytes);
+  if (valid_bytes != size_bytes) {
+    ArrowErrorSet(error,
+                  "[%" PRId64
+                  "] Expected valid UTF-8 %s value but found invalid "
+                  "sequence at byte %" PRId64,
+                  i, ArrowTypeString(array_view->storage_type), valid_bytes);
+    return EINVAL;
+  }
+
+  return NANOARROW_OK;
+}
+
+// Check that every non-null value of a string or large string array is valid UTF-8.
+// A code point split across two values is invalid. The fast path also checks bytes
+// in null slots, but invalid UTF-8 in a null slot does not fail validation: the
+// fallback checks non-null values individually.
+static int ArrowArrayViewValidateUtf8(const struct ArrowArrayView* array_view,
+                                      struct ArrowError* error) {
+  // The offsets buffer of a zero-length array may be empty
+  if (array_view->length == 0) {
+    return NANOARROW_OK;
+  }
+
+  const uint8_t* data = array_view->buffer_views[2].data.as_uint8;
+
+  // The values (including those of null slots) are the contiguous range of bytes
+  // between the first and last offsets. If that whole range is valid and every value
+  // begins on a code point boundary (i.e., not with a continuation byte), every value is
+  // valid, which avoids validating short values one at a time. Otherwise, check the
+  // non-null values one at a time to find (and report) the first invalid one.
+  {
+    int64_t first = ArrowArrayViewGetOffsetUnsafe(array_view, array_view->offset);
+    int64_t last = ArrowArrayViewGetOffsetUnsafe(array_view,
+                                                 array_view->offset + array_view->length);
+    if (first == last) {
+      return NANOARROW_OK;
+    }
+
+    int ok = ArrowUtf8ValidPrefix(data + first, last - first) == last - first;
+    for (int64_t i = 1; ok && i < array_view->length; i++) {
+      int64_t start = ArrowArrayViewGetOffsetUnsafe(array_view, array_view->offset + i);
+      ok = start == last || (data[start] & 0xC0) != 0x80;
+    }
+
+    if (ok) {
+      return NANOARROW_OK;
+    }
+  }
+
+  for (int64_t i = 0; i < array_view->length; i++) {
+    if (ArrowArrayViewIsNull(array_view, i)) {
+      continue;
+    }
+
+    int64_t start = ArrowArrayViewGetOffsetUnsafe(array_view, array_view->offset + i);
+    int64_t end = ArrowArrayViewGetOffsetUnsafe(array_view, array_view->offset + i + 1);
+    if (end > start) {
+      NANOARROW_RETURN_NOT_OK(ArrowArrayViewValidateUtf8Element(
+          array_view, i, data + start, end - start, error));
+    }
+  }
+
+  return NANOARROW_OK;
+}
+
+// Check that every non-null view of a binary view or string view array refers to bytes
+// that exist (and, for a string view, that they are valid UTF-8). The bytes of an
+// out-of-line value can't be checked without this, and Arrow C++ performs the same
+// checks. Null views are not checked.
+static int ArrowArrayViewValidateBinaryViews(const struct ArrowArrayView* array_view,
+                                             struct ArrowError* error) {
+  const int is_string = array_view->storage_type == NANOARROW_TYPE_STRING_VIEW;
+  const int64_t n_variadic_buffers = array_view->n_variadic_buffers;
+
+  for (int64_t i = 0; i < array_view->length; i++) {
+    if (ArrowArrayViewIsNull(array_view, i)) {
+      continue;
+    }
+
+    const uint8_t* view_data =
+        array_view->buffer_views[1].data.as_uint8 +
+        (array_view->offset + i) * (int64_t)sizeof(union ArrowBinaryView);
+    // Read only the size first so that inline binary values do not load the
+    // rest of the view.
+    int32_t size;
+    memcpy(&size, view_data, sizeof(size));
+
+    const int64_t size_bytes = size;
+    if (size_bytes < 0) {
+      ArrowErrorSet(error, "[%" PRId64 "] Expected view size >= 0 but found %" PRId64, i,
+                    size_bytes);
+      return EINVAL;
+    }
+
+    if (size_bytes <= NANOARROW_BINARY_VIEW_INLINE_SIZE) {
+      if (is_string) {
+        NANOARROW_RETURN_NOT_OK(ArrowArrayViewValidateUtf8Element(
+            array_view, i, view_data + offsetof(struct ArrowBinaryViewInlined, data),
+            size_bytes, error));
+      }
+      continue;
+    }
+
+    int32_t buffer_index32;
+    memcpy(&buffer_index32, view_data + offsetof(struct ArrowBinaryViewRef, buffer_index),
+           sizeof(buffer_index32));
+    const int64_t buffer_index = buffer_index32;
+    if (buffer_index < 0 || buffer_index >= n_variadic_buffers) {
+      ArrowErrorSet(error,
+                    "[%" PRId64 "] Expected view buffer index >= 0 and < %" PRId64
+                    " but found %" PRId64,
+                    i, n_variadic_buffers, buffer_index);
+      return EINVAL;
+    }
+
+    if (array_view->variadic_buffer_sizes == NULL) {
+      ArrowErrorSet(error, "Expected variadic buffer sizes for %" PRId64 " buffer(s)",
+                    n_variadic_buffers);
+      return EINVAL;
+    }
+
+    int64_t buffer_size;
+    memcpy(&buffer_size, array_view->variadic_buffer_sizes + buffer_index,
+           sizeof(buffer_size));
+
+    int32_t offset32;
+    memcpy(&offset32, view_data + offsetof(struct ArrowBinaryViewRef, offset),
+           sizeof(offset32));
+    const int64_t offset = offset32;
+    if (offset < 0 || offset + size_bytes > buffer_size) {
+      ArrowErrorSet(error,
+                    "[%" PRId64 "] Expected view range %" PRId64 "-%" PRId64
+                    " to be within variadic buffer %" PRId64 " of size %" PRId64,
+                    i, offset, offset + size_bytes, buffer_index, buffer_size);
+      return EINVAL;
+    }
+
+    if (is_string) {
+      const uint8_t* buffer = (const uint8_t*)array_view->variadic_buffers[buffer_index];
+      NANOARROW_RETURN_NOT_OK(ArrowArrayViewValidateUtf8Element(
+          array_view, i, buffer + offset, size_bytes, error));
+    }
+  }
+
+  return NANOARROW_OK;
+}
+
 static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
                                       struct ArrowError* error) {
   for (int i = 0; i < NANOARROW_MAX_FIXED_BUFFERS; i++) {
@@ -3671,14 +5033,14 @@ static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
         }
         if (array_view->layout.element_size_bits[i] == 32) {
           struct ArrowBufferView sliced_offsets;
-          sliced_offsets.data.as_int32 =
-              array_view->buffer_views[i].data.as_int32 + array_view->offset;
+          sliced_offsets.data.as_uint8 = array_view->buffer_views[i].data.as_uint8 +
+                                         array_view->offset * sizeof(int32_t);
           sliced_offsets.size_bytes = (array_view->length + 1) * sizeof(int32_t);
           NANOARROW_RETURN_NOT_OK(ArrowAssertIncreasingInt32(sliced_offsets, error));
         } else {
           struct ArrowBufferView sliced_offsets;
-          sliced_offsets.data.as_int64 =
-              array_view->buffer_views[i].data.as_int64 + array_view->offset;
+          sliced_offsets.data.as_uint8 = array_view->buffer_views[i].data.as_uint8 +
+                                         array_view->offset * sizeof(int64_t);
           sliced_offsets.size_bytes = (array_view->length + 1) * sizeof(int64_t);
           NANOARROW_RETURN_NOT_OK(ArrowAssertIncreasingInt64(sliced_offsets, error));
         }
@@ -3686,6 +5048,19 @@ static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
       default:
         break;
     }
+  }
+
+  switch (array_view->storage_type) {
+    case NANOARROW_TYPE_STRING:
+    case NANOARROW_TYPE_LARGE_STRING:
+      NANOARROW_RETURN_NOT_OK(ArrowArrayViewValidateUtf8(array_view, error));
+      break;
+    case NANOARROW_TYPE_BINARY_VIEW:
+    case NANOARROW_TYPE_STRING_VIEW:
+      NANOARROW_RETURN_NOT_OK(ArrowArrayViewValidateBinaryViews(array_view, error));
+      break;
+    default:
+      break;
   }
 
   if (array_view->storage_type == NANOARROW_TYPE_DENSE_UNION ||
@@ -3740,9 +5115,9 @@ static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
   if (array_view->storage_type == NANOARROW_TYPE_RUN_END_ENCODED) {
     struct ArrowArrayView* run_ends_view = array_view->children[0];
     if (run_ends_view->length > 0) {
-      int64_t last_run_end = ArrowArrayViewGetIntUnsafe(run_ends_view, 0);
+      int64_t last_run_end = ArrowArrayViewGetIntUnaligned(run_ends_view, 0);
       for (int64_t i = 1; i < run_ends_view->length; i++) {
-        const int64_t run_end = ArrowArrayViewGetIntUnsafe(run_ends_view, i);
+        const int64_t run_end = ArrowArrayViewGetIntUnaligned(run_ends_view, i);
         if (run_end <= last_run_end) {
           ArrowErrorSet(
               error,
@@ -3769,11 +5144,11 @@ static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
          i++) {
       int64_t offset, size;
       if (array_view->storage_type == NANOARROW_TYPE_LIST_VIEW) {
-        offset = offsets.data.as_int32[i];
-        size = sizes.data.as_int32[i];
+        offset = ArrowBufferViewGetInt32Unsafe(&offsets, i);
+        size = ArrowBufferViewGetInt32Unsafe(&sizes, i);
       } else {
-        offset = offsets.data.as_int64[i];
-        size = sizes.data.as_int64[i];
+        offset = ArrowBufferViewGetInt64Unsafe(&offsets, i);
+        size = ArrowBufferViewGetInt64Unsafe(&sizes, i);
       }
 
       if (offset < 0) {
@@ -3788,7 +5163,8 @@ static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
         return EINVAL;
       }
 
-      if ((offset + size) > child_len) {
+      // offset and size are non-negative here, so this cannot overflow like their sum
+      if (size > child_len - offset) {
         ArrowErrorSet(error,
                       "Offset: %" PRId64 " + size: %" PRId64 " at index: %" PRId64
                       " exceeds length of child view: %" PRId64,
@@ -3803,10 +5179,26 @@ static int ArrowArrayViewValidateFull(struct ArrowArrayView* array_view,
     NANOARROW_RETURN_NOT_OK(ArrowArrayViewValidateFull(array_view->children[i], error));
   }
 
-  // Dictionary validation not implemented
+  // Dictionary index validation
   if (array_view->dictionary != NULL) {
     NANOARROW_RETURN_NOT_OK(ArrowArrayViewValidateFull(array_view->dictionary, error));
-    // TODO: validate the indices
+
+    // Validate that all non-null indices are within the dictionary bounds
+    int64_t dictionary_length = array_view->dictionary->length;
+    for (int64_t i = 0; i < array_view->length; i++) {
+      if (ArrowArrayViewIsNull(array_view, i)) {
+        continue;
+      }
+
+      int64_t index = ArrowArrayViewGetIntUnaligned(array_view, i);
+      if (index < 0 || index >= dictionary_length) {
+        ArrowErrorSet(error,
+                      "[%" PRId64 "] Expected dictionary index >= 0 and < %" PRId64
+                      " but found value %" PRId64,
+                      i, dictionary_length, index);
+        return EINVAL;
+      }
+    }
   }
 
   return NANOARROW_OK;
@@ -3883,8 +5275,9 @@ static void ArrowArrayViewCompareBuffer(const struct ArrowArrayView* actual,
   SET_NOT_EQUAL_AND_RETURN_IF(
       actual->buffer_views[i].size_bytes != expected->buffer_views[i].size_bytes, state);
 
-  int64_t buffer_size = actual->buffer_views[i].size_bytes;
-  if (buffer_size > 0) {
+  int64_t size_bytes = actual->buffer_views[i].size_bytes;
+  if (size_bytes > 0) {
+    size_t buffer_size = _ArrowInt64ToSizeT(size_bytes);
     SET_NOT_EQUAL_AND_RETURN_IF(
         memcmp(actual->buffer_views[i].data.data, expected->buffer_views[i].data.data,
                buffer_size) != 0,
