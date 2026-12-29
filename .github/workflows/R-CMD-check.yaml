@@ -14,7 +14,7 @@ env:
   VCPKG_REF: 580d480f750618f8affeb77abbb956e6eeaee0ce
 
 jobs:
-  # Check Linux first before embarking on the full check matrix
+  # Run the Linux smoke test independently of the check matrix
   test:
     runs-on: ubuntu-latest
     env:
@@ -45,13 +45,12 @@ jobs:
 
     name: ${{ matrix.config.os }} (${{ matrix.config.r }}, ${{ matrix.config.deps }})
 
-    needs:
-      - test
-
     strategy:
       fail-fast: false
       matrix:
         config:
+          - {os: macos-latest,   r: 'release', deps: 'homebrew'}
+          - {os: macos-latest,   r: 'release', deps: 'vcpkg'}
           - {os: windows-latest, r: '4.2', deps: 'vcpkg'}
           - {os: windows-latest, r: '4.3', deps: 'vcpkg'}
           - {os: windows-latest, r: 'release', deps: 'vcpkg'}
@@ -102,6 +101,11 @@ jobs:
           r-version: ${{ matrix.config.r }}
           http-user-agent: ${{ matrix.config.http-user-agent }}
           use-public-rspm: true
+
+      - name: Install s2geometry (Homebrew)
+        if: matrix.config.os == 'macos-latest' && matrix.config.deps == 'homebrew'
+        run: |
+          brew install s2geometry
 
       - name: Set Makevars and environment (Ubuntu)
         if: matrix.config.os == 'ubuntu-latest'
