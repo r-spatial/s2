@@ -1,4 +1,4 @@
-// R package wk constructor adapter. See tools/README.s2geography.md.
+// R package wk constructor adapter.
 
 #pragma once
 
