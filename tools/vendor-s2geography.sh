@@ -36,8 +36,20 @@ find "${TEMP_DIR}/source/src" -type f \
   \( -name '*_test.*' -o -name '*_test*.h' -o -name '*_gtest*.h' \) \
   -exec rm -f {} +
 
+# R uses wk for text IO. Keep GeoArrow's built-in number conversions instead of
+# vendoring its optional ryu and fast_float backends. These two definitions are
+# generated build configuration in the amalgamated header.
+rm -rf "${TEMP_DIR}/source/src/vendored/ryu" \
+  "${TEMP_DIR}/source/src/vendored/fast_float"
+rm -f "${TEMP_DIR}/source/src/vendored/geoarrow/double_parse_fast_float.cc"
+sed \
+  -e 's/^#define GEOARROW_USE_FAST_FLOAT 1$/#define GEOARROW_USE_FAST_FLOAT 0/' \
+  -e 's/^#define GEOARROW_USE_RYU 1$/#define GEOARROW_USE_RYU 0/' \
+  "${TEMP_DIR}/source/src/vendored/geoarrow/geoarrow.h" >"${TEMP_DIR}/geoarrow.h"
+mv "${TEMP_DIR}/geoarrow.h" "${TEMP_DIR}/source/src/vendored/geoarrow/geoarrow.h"
+
 # Stage the snapshot before replacing the previous copy. These files
-# are byte-for-byte upstream sources, including upstream's vendored dependencies.
+# match upstream apart from the generated GeoArrow configuration above.
 mkdir -p "$(dirname "$VENDOR_DIR")"
 rm -rf "$VENDOR_DIR"
 mv "${TEMP_DIR}/source" "$VENDOR_DIR"

@@ -4,8 +4,12 @@
 [paleolimbot/s2geography](https://github.com/paleolimbot/s2geography).
 `tools/vendor-s2geography.sh` records the full commit and copies the upstream
 `CMakeLists.txt`, license, README, `cmake/`, and `src/`, excluding upstream test
-sources and test-only helper headers. The remaining files are unmodified.
-This includes upstream's GeoArrow, nanoarrow, fast_float, and ryu dependencies.
+sources, test-only helper headers, and the optional fast_float and ryu vendors.
+It includes upstream's GeoArrow and nanoarrow dependencies. The script sets
+`GEOARROW_USE_FAST_FLOAT` and `GEOARROW_USE_RYU` to zero in GeoArrow's generated
+header; all other retained files are unmodified. The package CMake build supplies
+a GeoArrow object library using its built-in number conversions. R's WKT and WKB
+IO continues to use wk.
 CMake builds the upstream static library; its C API is excluded from
 the R package build. Run upstream tests in an upstream checkout. The snapshot is
 committed and included in R source tarballs, so installation does not need Git
@@ -60,5 +64,6 @@ The remaining changes are provided by upstream or by the build integration:
 
 The pinned commit includes the Boolean-operation polyline-output fix proposed
 in [s2geography PR #135](https://github.com/paleolimbot/s2geography/pull/135).
-That fix is in the upstream commit itself; there are no downstream patches.
+That fix is in the upstream commit itself. The only downstream changes to
+retained vendor files are the generated GeoArrow configuration values above.
 After it merges, the pin can move to the corresponding upstream main commit.
