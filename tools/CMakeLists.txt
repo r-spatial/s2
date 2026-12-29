@@ -1,6 +1,16 @@
-cmake_minimum_required(VERSION 3.14)
+cmake_minimum_required(VERSION 3.18)
 
 project(r_s2geography LANGUAGES C CXX)
+
+if(NOT DEFINED CMAKE_CXX_STANDARD)
+  set(CMAKE_CXX_STANDARD 17)
+endif()
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+option(R_S2_BUNDLED_DEPS "Build committed Abseil and s2geometry sources" OFF)
+if(R_S2_BUNDLED_DEPS)
+  include(build-vendor.cmake)
+endif()
 
 find_package(s2 CONFIG REQUIRED)
 
@@ -30,6 +40,16 @@ set_target_properties(s2geography PROPERTIES
 # Link nanoarrow directly so its objects are included in libs2geography.a even
 # when upstream reaches it through the GeoArrow target's usage requirements.
 target_link_libraries(s2geography PRIVATE nanoarrow::nanoarrow)
+if(WIN32 AND R_S2_BUNDLED_DEPS)
+  # Rtools ships static OpenSSL. Its pkg-config metadata records the complete
+  # dependency list, including zlib and Windows system libraries that older
+  # FindOpenSSL modules do not attach to the imported targets.
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(R_S2_OPENSSL REQUIRED openssl)
+  target_link_directories(s2geography PUBLIC ${R_S2_OPENSSL_STATIC_LIBRARY_DIRS})
+  target_link_libraries(s2geography PUBLIC ${R_S2_OPENSSL_STATIC_LIBRARIES}
+                        ${R_S2_OPENSSL_STATIC_LDFLAGS_OTHER})
+endif()
 # Share the package-owned GeoArrow ABI definitions with upstream's standalone
 # ABI header, regardless of the include order within upstream sources.
 target_compile_options(s2geography PRIVATE
@@ -37,10 +57,21 @@ target_compile_options(s2geography PRIVATE
 
 # The R sources must use the same S2 headers as this library. Generate a shell-
 # and Make-compatible include fragment from the imported CMake target.
+get_target_property(R_S2_INCLUDE_DIRS s2::s2 INTERFACE_INCLUDE_DIRECTORIES)
+get_target_property(R_S2_ABSL_INCLUDE_DIRS absl::base INTERFACE_INCLUDE_DIRECTORIES)
+list(APPEND R_S2_INCLUDE_DIRS ${R_S2_ABSL_INCLUDE_DIRS})
+if(TARGET OpenSSL::SSL)
+  get_target_property(R_S2_SSL_INCLUDE_DIRS OpenSSL::SSL INTERFACE_INCLUDE_DIRECTORIES)
+  list(APPEND R_S2_INCLUDE_DIRS ${R_S2_SSL_INCLUDE_DIRS})
+endif()
+# Explicitly adding an implicit system directory can change GCC's include_next
+# ordering and hide the C standard library headers from the C++ wrappers.
+list(REMOVE_ITEM R_S2_INCLUDE_DIRS ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES})
+list(REMOVE_DUPLICATES R_S2_INCLUDE_DIRS)
 file(
   GENERATE
   OUTPUT "${CMAKE_BINARY_DIR}/s2_include_flags.txt"
-  CONTENT "-I../tools/vendor -I../tools/vendor/s2geography/src -include ../src/s2-geoarrow-compat.h -D$<JOIN:$<TARGET_PROPERTY:s2geography,INTERFACE_COMPILE_DEFINITIONS>, -D> -isystem $<JOIN:$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:s2::s2,INTERFACE_INCLUDE_DIRECTORIES>>, -isystem >\n")
+  CONTENT "-I../tools/vendor -I../tools/vendor/s2geography/src -include ../src/s2-geoarrow-compat.h -D$<JOIN:$<TARGET_PROPERTY:s2geography,INTERFACE_COMPILE_DEFINITIONS>, -D> -isystem $<JOIN:${R_S2_INCLUDE_DIRS}, -isystem >\n")
 
 # Abseil is split into many interdependent libraries whose names change between
 # releases. Record the link interface resolved by CMake instead of duplicating

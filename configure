@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# Configure the R package against s2geometry from Homebrew or vcpkg. CMake
+# Configure against bundled s2geometry, Homebrew, or vcpkg. CMake
 # resolves S2's transitive dependencies and records the complete link interface
 # for use by R's Makevars.
 
@@ -41,10 +41,10 @@ SYSTEM_ARCH=`uname -m`
 # builds. The overlay triplets forward these variables into vcpkg's clean build
 # environment and include them in its binary-cache ABI calculation.
 CC=`"${R_EXECUTABLE}" CMD config CC`
-CXX=`"${R_EXECUTABLE}" CMD config CXX`
+CXX="`"${R_EXECUTABLE}" CMD config CXX17` `"${R_EXECUTABLE}" CMD config CXX17STD`"
 CPPFLAGS=`"${R_EXECUTABLE}" CMD config CPPFLAGS`
 CFLAGS=`"${R_EXECUTABLE}" CMD config CFLAGS`
-CXXFLAGS=`"${R_EXECUTABLE}" CMD config CXXFLAGS`
+CXXFLAGS=`"${R_EXECUTABLE}" CMD config CXX17FLAGS`
 LDFLAGS=`"${R_EXECUTABLE}" CMD config LDFLAGS`
 export CC CXX CPPFLAGS CFLAGS CXXFLAGS LDFLAGS
 
@@ -53,8 +53,11 @@ CMAKE_PREFIX_PATH_VALUE="${CMAKE_PREFIX_PATH:-}"
 VCPKG_TARGET_TRIPLET_VALUE="${VCPKG_TARGET_TRIPLET:-${VCPKG_DEFAULT_TRIPLET:-}}"
 VCPKG_OVERLAY_TRIPLETS_VALUE="${VCPKG_OVERLAY_TRIPLETS:-}"
 VCPKG_MANIFEST_MODE_VALUE="${VCPKG_MANIFEST_MODE:-ON}"
+USE_BUNDLED_DEPS=OFF
 
-if test -n "${VCPKG_ROOT:-}"; then
+if test "${S2_FORCE_BUNDLED:-false}" = true; then
+  USE_BUNDLED_DEPS=ON
+elif test -n "${VCPKG_ROOT:-}"; then
   if test ! -f "${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" || \
       test ! -x "${VCPKG_ROOT}/vcpkg"; then
     echo "--------------------------- [ANTICONF] --------------------------------"
@@ -97,31 +100,37 @@ if test -n "${VCPKG_ROOT:-}"; then
   fi
 
   echo "** Configuring s2geography with vcpkg triplet ${VCPKG_TARGET_TRIPLET_VALUE}"
-else
-  if test "${SYSTEM_NAME}" != "Darwin"; then
-    echo "--------------------------- [ANTICONF] --------------------------------"
-    echo "Building on ${SYSTEM_NAME} requires VCPKG_ROOT to point to a"
-    echo "bootstrapped vcpkg checkout."
-    echo "------------------------------------------------------------------------"
-    exit 1
-  fi
-
+elif test "${SYSTEM_NAME}" = Darwin; then
   if test -z "${BREW:-}"; then
     BREW=`command -v brew || true`
   fi
 
-  for formula in s2geometry abseil openssl@3; do
-    if test -z "${BREW}" || ! prefix=$("${BREW}" --prefix "${formula}" 2>/dev/null) || test ! -d "${prefix}"; then
-      echo "Configuration failed because Homebrew ${formula} was not found."
-      echo "Install the dependencies with: brew install s2geometry abseil openssl@3"
-      echo "Alternatively, set VCPKG_ROOT to a bootstrapped vcpkg checkout."
-      exit 1
+  if test -n "${BREW}" && prefix=$("${BREW}" --prefix s2geometry 2>/dev/null) && test -d "${prefix}"; then
+    for formula in s2geometry abseil openssl@3; do
+      if ! prefix=$("${BREW}" --prefix "${formula}" 2>/dev/null) || test ! -d "${prefix}"; then
+        echo "Configuration failed because Homebrew ${formula} was not found."
+        echo "Install it with: brew install ${formula}"
+        exit 1
+      fi
+      CMAKE_PREFIX_PATH_VALUE="${CMAKE_PREFIX_PATH_VALUE:+${CMAKE_PREFIX_PATH_VALUE};}${prefix}"
+    done
+    echo "** Configuring s2geography with Homebrew s2geometry, Abseil, and OpenSSL"
+  else
+    USE_BUNDLED_DEPS=ON
+  fi
+else
+  USE_BUNDLED_DEPS=ON
+fi
+
+if test "${USE_BUNDLED_DEPS}" = ON; then
+  echo "** Building bundled Abseil and s2geometry (no downloads)"
+  VCPKG_MANIFEST_MODE_VALUE=OFF
+  if test "${SYSTEM_NAME}" = Darwin; then
+    BREW=${BREW:-`command -v brew || true`}
+    if test -n "${BREW}" && prefix=$("${BREW}" --prefix openssl@3 2>/dev/null) && test -d "${prefix}"; then
+      CMAKE_PREFIX_PATH_VALUE="${CMAKE_PREFIX_PATH_VALUE:+${CMAKE_PREFIX_PATH_VALUE};}${prefix}"
     fi
-
-    CMAKE_PREFIX_PATH_VALUE="${CMAKE_PREFIX_PATH_VALUE:+${CMAKE_PREFIX_PATH_VALUE};}${prefix}"
-  done
-
-  echo "** Configuring s2geography with Homebrew s2geometry, Abseil, and OpenSSL"
+  fi
 fi
 
 # Build the CMake argument vector incrementally so paths and user-provided
@@ -129,7 +138,10 @@ fi
 set -- \
   -S tools \
   -B "${BUILD_DIR}" \
-  -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_BUILD_TYPE=Release \
+  "-DR_S2_BUNDLED_DEPS=${USE_BUNDLED_DEPS}" \
+  "-DCMAKE_C_FLAGS_RELEASE=${CPPFLAGS} ${CFLAGS}" \
+  "-DCMAKE_CXX_FLAGS_RELEASE=${CPPFLAGS} ${CXXFLAGS}"
 
 if test -n "${CMAKE_TOOLCHAIN_FILE_VALUE}"; then
   set -- "$@" "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE_VALUE}"
@@ -147,6 +159,8 @@ if test -n "${VCPKG_MANIFEST_MODE_VALUE}"; then
   set -- "$@" "-DVCPKG_MANIFEST_MODE=${VCPKG_MANIFEST_MODE_VALUE}"
 fi
 
+# A failed build may leave a cache for a different dependency provider.
+rm -rf "${BUILD_DIR}"
 if ! "${CMAKE}" "$@" >configure.log 2>&1; then
   echo "** CMake configuration failed"
   cat configure.log
@@ -173,6 +187,8 @@ PKG_LIBS=`sed \
   -e "s|libs2geography\\.a|${BUILD_DIR}/libs2geography.a|" \
   -e "s|^vcpkg_installed/|${BUILD_DIR}/vcpkg_installed/|" \
   -e "s| vcpkg_installed/| ${BUILD_DIR}/vcpkg_installed/|g" \
+  -e "s|^vendor/|${BUILD_DIR}/vendor/|" \
+  -e "s| vendor/| ${BUILD_DIR}/vendor/|g" \
   "${LINK_FLAGS_FILE}"`
 PKG_CFLAGS=`cat "${INCLUDE_FLAGS_FILE}"`
 
