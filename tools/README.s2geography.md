@@ -62,8 +62,7 @@ The remaining changes are provided by upstream or by the build integration:
 - Style-only changes such as `.empty()` and redundant `.get()` removal do not
   require local patches.
 
-The pinned commit includes the Boolean-operation polyline-output fix proposed
-in [s2geography PR #135](https://github.com/paleolimbot/s2geography/pull/135).
+The pinned upstream main commit includes the Boolean-operation polyline-output
+fix merged in [s2geography PR #135](https://github.com/paleolimbot/s2geography/pull/135).
 That fix is in the upstream commit itself. The only downstream changes to
 retained vendor files are the generated GeoArrow configuration values above.
-After it merges, the pin can move to the corresponding upstream main commit.
