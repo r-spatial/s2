@@ -7,6 +7,7 @@
 #include <s2/s2builderutil_s2point_vector_layer.h>
 #include <s2/s2builderutil_s2polygon_layer.h>
 #include <s2/s2builderutil_s2polyline_vector_layer.h>
+#include <s2/s2shape_measures.h>
 
 #include "accessors.h"
 #include "geography.h"
@@ -259,11 +260,26 @@ std::unique_ptr<Geography> s2_rebuild(
 
   builder.StartLayer(absl::make_unique<s2builderutil::S2PolygonLayer>(
       polygon.get(), options.polygon_layer));
+  bool has_polygon_input = false;
   for (int i = 0; i < geog.num_shapes(); i++) {
     auto shape = geog.Shape(i);
     if (shape->dimension() == 2) {
+      has_polygon_input = true;
       builder.AddShape(*shape);
     }
+  }
+
+  if (has_polygon_input) {
+    // When no boundary survives snapping, the input area distinguishes a
+    // collapsed shell from a collapsed hole in an otherwise full sphere.
+    builder.AddIsFullPolygonPredicate(
+        [&geog](const S2Builder::Graph&, S2Error*) {
+          double area = 0;
+          for (int i = 0; i < geog.num_shapes(); i++) {
+            area += S2::GetArea(*geog.Shape(i));
+          }
+          return area > 2 * M_PI;
+        });
   }
 
   // build the output
