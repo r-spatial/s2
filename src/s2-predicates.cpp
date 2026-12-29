@@ -135,7 +135,7 @@ LogicalVector cpp_s2_prepared_dwithin(List geog1, List geog2, NumericVector dist
     std::vector<S2CellId> covering;
     RGeography* covering_id;
     std::unique_ptr<S2ClosestEdgeQuery> query;
-    MutableS2ShapeIndex::Iterator iterator;
+    S2ShapeIndex::Iterator iterator;
 
     Op(NumericVector distance):
       distance(distance), covering_id(nullptr) {}

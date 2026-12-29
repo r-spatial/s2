@@ -301,6 +301,24 @@ test_that("s2_union(x, y) works", {
   )
 })
 
+test_that("s2_union(x, y) honors polyline output dimensions", {
+  line <- "LINESTRING (0 0, 0 1)"
+  empty <- "GEOMETRYCOLLECTION EMPTY"
+
+  expect_wkt_equal(
+    s2_union(line, empty, options = s2_options(dimensions = "polyline")),
+    line
+  )
+  expect_wkt_equal(
+    s2_union(empty, empty, options = s2_options(dimensions = "polyline")),
+    "LINESTRING EMPTY"
+  )
+  expect_wkt_equal(
+    s2_union(line, empty, options = s2_options(dimensions = "polygon")),
+    "POLYGON EMPTY"
+  )
+})
+
 test_that("s2_union() works for polygons", {
   # on Windows i386, these fail without snap rounding
   u <- s2_union(

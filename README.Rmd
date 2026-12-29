@@ -80,6 +80,9 @@ builds s2geometry and its dependencies with R's compiler and flags. Set
 manifest resolves all transitive dependencies required by vcpkg's s2geometry
 port.
 
+Maintainers can update the vendored libraries in `tools/vendor/` using the
+`tools/vendor-*.sh` scripts.
+
 ## Example
 
 The s2 package provides geometry transformers and predicates similar to those found in [GEOS](https://libgeos.org), except instead of assuming a planar geometry, s2's functions work in latitude and longitude and assume a spherical geometry:

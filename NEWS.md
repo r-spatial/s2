@@ -1,5 +1,8 @@
 # s2 1.1.13
 
+* Vendor s2geography, GeoArrow, and nanoarrow with independent update scripts,
+  keeping the R-specific wk constructor adapter in this package.
+
 * Added `s2_buffer_arcs()` to compute buffers as discretized geodesic arcs
   rather than following S2 cell boundaries (as `s2_buffer_cells()` does).
   The buffer radius can be positive (expand) or negative (contract), and the

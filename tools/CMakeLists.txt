@@ -1,29 +1,46 @@
 cmake_minimum_required(VERSION 3.14)
 
-project(r_s2geography LANGUAGES CXX)
+project(r_s2geography LANGUAGES C CXX)
 
 find_package(s2 CONFIG REQUIRED)
 
-add_library(
-  s2geography STATIC
-  ../src/s2geography/accessors-geog.cc
-  ../src/s2geography/accessors.cc
-  ../src/s2geography/build.cc
-  ../src/s2geography/coverings.cc
-  ../src/s2geography/distance.cc
-  ../src/s2geography/geography.cc
-  ../src/s2geography/linear-referencing.cc
-  ../src/s2geography/predicates.cc)
+# Use the package-owned bundles for both s2geography and the R/C++ sources.
+# Their generated headers contain the package-specific C symbol namespaces.
+add_library(nanoarrow OBJECT vendor/nanoarrow/nanoarrow.c)
+add_library(nanoarrow::nanoarrow ALIAS nanoarrow)
+target_include_directories(nanoarrow PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/vendor>)
 
-set_target_properties(s2geography PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_link_libraries(s2geography PUBLIC s2::s2)
+add_library(geoarrow OBJECT vendor/geoarrow/geoarrow.c)
+add_library(geoarrow::geoarrow ALIAS geoarrow)
+target_link_libraries(geoarrow PUBLIC nanoarrow::nanoarrow)
+set_target_properties(nanoarrow geoarrow PROPERTIES
+  POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+# Upstream exports s2geography, which links this target. Export its usage
+# requirements too; both objects are already included in the static archive.
+install(TARGETS nanoarrow geoarrow EXPORT s2geography-targets)
+
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries" FORCE)
+set(S2GEOGRAPHY_S2_SOURCE SYSTEM CACHE STRING "Use the package's S2 dependency" FORCE)
+add_subdirectory(vendor/s2geography s2geography EXCLUDE_FROM_ALL)
+
+# Keep configure's archive path stable when building upstream as a subdirectory.
+set_target_properties(s2geography PROPERTIES
+                      ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+# Link nanoarrow directly so its objects are included in libs2geography.a even
+# when upstream reaches it through the GeoArrow target's usage requirements.
+target_link_libraries(s2geography PRIVATE nanoarrow::nanoarrow)
+# Share the package-owned GeoArrow ABI definitions with upstream's standalone
+# ABI header, regardless of the include order within upstream sources.
+target_compile_options(s2geography PRIVATE
+  -include "${CMAKE_CURRENT_SOURCE_DIR}/../src/s2-geoarrow-compat.h")
 
 # The R sources must use the same S2 headers as this library. Generate a shell-
 # and Make-compatible include fragment from the imported CMake target.
 file(
   GENERATE
   OUTPUT "${CMAKE_BINARY_DIR}/s2_include_flags.txt"
-  CONTENT "-isystem $<JOIN:$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:s2::s2,INTERFACE_INCLUDE_DIRECTORIES>>, -isystem >\n")
+  CONTENT "-I../tools/vendor -I../tools/vendor/s2geography/src -include ../src/s2-geoarrow-compat.h -D$<JOIN:$<TARGET_PROPERTY:s2geography,INTERFACE_COMPILE_DEFINITIONS>, -D> -isystem $<JOIN:$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:s2::s2,INTERFACE_INCLUDE_DIRECTORIES>>, -isystem >\n")
 
 # Abseil is split into many interdependent libraries whose names change between
 # releases. Record the link interface resolved by CMake instead of duplicating
@@ -40,5 +57,5 @@ endif()
 
 add_executable(linker_flags CMakeLists.txt)
 add_dependencies(linker_flags s2geography)
-target_link_libraries(linker_flags PRIVATE "$<TARGET_FILE:s2geography>" s2::s2)
+target_link_libraries(linker_flags PRIVATE s2geography)
 set_target_properties(linker_flags PROPERTIES LINKER_LANGUAGE ECHO SUFFIX ".txt")

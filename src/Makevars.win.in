@@ -23,6 +23,8 @@ OBJECTS = cpp-compat.o \
 
 all: $(SHLIB) purify
 
+$(SHLIB): ../tools/build/libs2geography.a
+
 purify: $(SHLIB)
 	@if test -n "@cmake_build@"; then rm -rf "@cmake_build@"; fi
 
