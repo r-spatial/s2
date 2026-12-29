@@ -182,7 +182,7 @@ s2_make_polygon(
 #> <geodesic s2_geography[1] with CRS=OGC:CRS84>
 #> [1] POINT (-64 45)
 s2_as_text(geog)
-#> [1] "POINT (-64 44.99999999999999)"
+#> [1] "POINT (-64 45)"
 
 # import and export well-known binary
 (geog <- s2_geog_from_wkb(wk::as_wkb("POINT (-64 45)")))
@@ -190,7 +190,7 @@ s2_as_text(geog)
 #> [1] POINT (-64 45)
 s2_as_binary(geog)
 #> [[1]]
-#>  [1] 01 01 00 00 00 00 00 00 00 00 00 50 c0 ff ff ff ff ff 7f 46 40
+#>  [1] 01 01 00 00 00 00 00 00 00 00 00 50 c0 00 00 00 00 00 80 46 40
 #> 
 #> attr(,"class")
 #> [1] "blob"
