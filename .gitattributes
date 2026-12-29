@@ -1,0 +1,2 @@
+src/vendor/** linguist-vendored=true
+tools/vendor/** linguist-vendored=true

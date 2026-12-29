@@ -4,6 +4,7 @@
 ^src/Makevars$
 ^src/Makevars\.win$
 ^\.github$
+^\.gitattributes$
 ^\.git$
 ^\.vscode$
 ^\.covrignore$
