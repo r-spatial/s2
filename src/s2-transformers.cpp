@@ -1,9 +1,9 @@
 
-#include "s2/s2shape_index_buffered_region.h"
-#include "s2/s2region_coverer.h"
-#include "s2/s2buffer_operation.h"
-#include "s2/s2builder.h"
-#include "s2/s2builderutil_s2polygon_layer.h"
+#include <s2/s2shape_index_buffered_region.h>
+#include <s2/s2region_coverer.h>
+#include <s2/s2buffer_operation.h>
+#include <s2/s2builder.h>
+#include <s2/s2builderutil_s2polygon_layer.h>
 
 #include "s2-options.h"
 #include "geography-operator.h"
@@ -430,7 +430,7 @@ List cpp_s2_buffer_arcs(List geog, NumericVector distance, NumericVector errorFr
 
       S2Error error;
       if (!op.Build(&error)) {
-        throw GeographyOperatorException(error.text());
+        throw GeographyOperatorException(std::string(error.message()));
       }
 
       return RGeography::MakeXPtr(RGeography::MakePolygon(std::move(polygon)));
