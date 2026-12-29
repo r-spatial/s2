@@ -4,7 +4,7 @@
 #include "s2geography/accessors-geog.h"
 #include "s2geography/accessors.h"
 #include "s2geography/build.h"
-#include "s2geography/constructor.h"
+#include "s2-wk-constructor.h"
 #include "s2geography/coverings.h"
 #include "s2geography/distance.h"
 #include "s2geography/geography.h"

@@ -1,29 +1,25 @@
 cmake_minimum_required(VERSION 3.14)
 
-project(r_s2geography LANGUAGES CXX)
+project(r_s2geography LANGUAGES C CXX)
 
 find_package(s2 CONFIG REQUIRED)
 
-add_library(
-  s2geography STATIC
-  ../src/s2geography/accessors-geog.cc
-  ../src/s2geography/accessors.cc
-  ../src/s2geography/build.cc
-  ../src/s2geography/coverings.cc
-  ../src/s2geography/distance.cc
-  ../src/s2geography/geography.cc
-  ../src/s2geography/linear-referencing.cc
-  ../src/s2geography/predicates.cc)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries" FORCE)
+set(S2GEOGRAPHY_S2_SOURCE SYSTEM CACHE STRING "Use the package's S2 dependency" FORCE)
+add_subdirectory(vendor/s2geography s2geography EXCLUDE_FROM_ALL)
 
-set_target_properties(s2geography PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_link_libraries(s2geography PUBLIC s2::s2)
+# Keep configure's archive path stable when building upstream as a subdirectory.
+set_target_properties(s2geography PROPERTIES
+                      ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+# Namespace nanoarrow consistently in both its C sources and C++ callers.
+target_compile_definitions(s2geography PRIVATE NANOARROW_NAMESPACE=RS2)
 
 # The R sources must use the same S2 headers as this library. Generate a shell-
 # and Make-compatible include fragment from the imported CMake target.
 file(
   GENERATE
   OUTPUT "${CMAKE_BINARY_DIR}/s2_include_flags.txt"
-  CONTENT "-isystem $<JOIN:$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:s2::s2,INTERFACE_INCLUDE_DIRECTORIES>>, -isystem >\n")
+  CONTENT "-I../tools/vendor/s2geography/src -D$<JOIN:$<TARGET_PROPERTY:s2geography,INTERFACE_COMPILE_DEFINITIONS>, -D> -isystem $<JOIN:$<REMOVE_DUPLICATES:$<TARGET_PROPERTY:s2::s2,INTERFACE_INCLUDE_DIRECTORIES>>, -isystem >\n")
 
 # Abseil is split into many interdependent libraries whose names change between
 # releases. Record the link interface resolved by CMake instead of duplicating
@@ -40,5 +36,5 @@ endif()
 
 add_executable(linker_flags CMakeLists.txt)
 add_dependencies(linker_flags s2geography)
-target_link_libraries(linker_flags PRIVATE "$<TARGET_FILE:s2geography>" s2::s2)
+target_link_libraries(linker_flags PRIVATE s2geography)
 set_target_properties(linker_flags PROPERTIES LINKER_LANGUAGE ECHO SUFFIX ".txt")
