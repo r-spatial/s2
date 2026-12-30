@@ -1,5 +1,7 @@
 # s2 1.1.13
 
+* Use S2 0.14 and remove the OpenSSL build dependency.
+
 * Build bundled Abseil and s2geometry when vcpkg and Homebrew s2geometry are
   unavailable. Source snapshots and patches are reproducibly generated from
   pinned vcpkg ports; package installation does not download dependencies.

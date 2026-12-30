@@ -21,7 +21,7 @@ jobs:
       group: pkgdown-${{ github.event_name != 'pull_request' || github.run_id }}
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
-      VCPKG_REF: 580d480f750618f8affeb77abbb956e6eeaee0ce
+      VCPKG_REF: a0e2effb820c2cfb0c1073bbf9dba04f72db7faf
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
     permissions:
       contents: write

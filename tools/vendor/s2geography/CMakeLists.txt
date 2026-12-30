@@ -45,6 +45,7 @@ set(S2GEOGRAPHY_SANITIZER_TYPE
 )
 option(S2GEOGRAPHY_BUILD_EXAMPLES "Build s2geography examples" OFF)
 option(BUILD_SHARED_LIBS "Build using shared libraries" ON)
+option(S2GEOGRAPHY_USE_OPENSSL "Link OpenSSL (required by S2 before 0.14)" ON)
 
 # Dependencies
 # ------------
@@ -52,7 +53,7 @@ option(BUILD_SHARED_LIBS "Build using shared libraries" ON)
 # --- openssl on Apple / Homebrew (dependency via s2geometry) copied from Arrow
 # (copyright The Apache Software Foundation, Apache License, Version 2.0)
 
-if(APPLE AND NOT OPENSSL_ROOT_DIR)
+if(S2GEOGRAPHY_USE_OPENSSL AND APPLE AND NOT OPENSSL_ROOT_DIR)
   find_program(BREW_PROG brew)
   if(BREW_PROG)
     execute_process(
@@ -174,10 +175,12 @@ else()
 endif()
 
 # --- OpenSSL
-find_package(OpenSSL REQUIRED)
-get_target_property(OPENSSL_INCLUDE_DIRS OpenSSL::SSL
-                    INTERFACE_INCLUDE_DIRECTORIES)
-message(STATUS "Found OpenSSL: ${OPENSSL_INCLUDE_DIRS}")
+if(S2GEOGRAPHY_USE_OPENSSL)
+  find_package(OpenSSL REQUIRED)
+  get_target_property(OPENSSL_INCLUDE_DIRS OpenSSL::SSL
+                      INTERFACE_INCLUDE_DIRECTORIES)
+  message(STATUS "Found OpenSSL: ${OPENSSL_INCLUDE_DIRS}")
+endif()
 
 # --- Abseil (bundled build not supported)
 
@@ -314,8 +317,11 @@ endif()
 
 target_link_libraries(
   s2geography
-  PUBLIC s2::s2 absl::memory absl::str_format OpenSSL::SSL OpenSSL::Crypto
+  PUBLIC s2::s2 absl::memory absl::str_format
   PRIVATE ${S2GEOGRAPHY_NANOARROW_TARGET} ${S2GEOGRAPHY_GEOARROW_TARGET})
+if(S2GEOGRAPHY_USE_OPENSSL)
+  target_link_libraries(s2geography PUBLIC OpenSSL::SSL OpenSSL::Crypto)
+endif()
 
 # Sanitizers
 if(S2GEOGRAPHY_SANITIZERS)
@@ -374,6 +380,9 @@ target_compile_definitions(
                         ${NANOARROW_COMPILE_DEFINITIONS})
 
 target_link_libraries(s2geography_c PUBLIC s2geography)
+if(S2GEOGRAPHY_USE_OPENSSL)
+  target_compile_definitions(s2geography_c PRIVATE S2GEOGRAPHY_USE_OPENSSL=1)
+endif()
 
 if(S2GEOGRAPHY_BUILD_TESTS)
 
@@ -442,6 +451,8 @@ if(S2GEOGRAPHY_BUILD_TESTS)
   target_link_libraries(wkb_test s2geography GTest::gtest_main)
   target_link_libraries(geoarrow_geography_test s2geography GTest::gtest_main)
   target_link_libraries(s2geography_c_test s2geography_c GTest::gtest_main)
+  target_compile_definitions(s2geography_c_test PRIVATE
+    S2GEOGRAPHY_USE_OPENSSL=$<BOOL:${S2GEOGRAPHY_USE_OPENSSL}>)
 
   target_include_directories(sedona_udf_internal_test PRIVATE src/vendored)
   target_include_directories(accessors_geog_test PRIVATE src/vendored)

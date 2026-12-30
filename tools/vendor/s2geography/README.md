@@ -105,6 +105,10 @@ Note: s2geography does not support automatically acquiring and building Abseil a
 
 The CMake option `CMAKE_CXX_STANDARD` should be set according to the standard used to build Abseil and s2geometry (C++17 is set by default).
 
+With s2geometry 0.14 or newer, OpenSSL can be omitted by setting
+`S2GEOGRAPHY_USE_OPENSSL=OFF`. The default is `ON` for compatibility with older
+S2 installations. When disabled, `S2GeogOpenSSLVersion()` returns `NULL`.
+
 The project is structured such that the VSCode CMake integration is triggered when the folder is open (if the default build doesn't work, consider adding `CMakeUserPresets.json` to configure things like the install directory, absl_DIR, or the location of OpenSSL).
 
 ### Install

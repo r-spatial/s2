@@ -5,7 +5,7 @@
 set -eu
 
 VCPKG_REPOSITORY=https://github.com/microsoft/vcpkg.git
-VCPKG_REVISION=580d480f750618f8affeb77abbb956e6eeaee0ce
+VCPKG_REVISION=a0e2effb820c2cfb0c1073bbf9dba04f72db7faf
 
 PACKAGE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TEMP_DIR=$(mktemp -d)
@@ -28,13 +28,17 @@ fi
 mkdir "${TEMP_DIR}/vcpkg"
 git -C "$SOURCE_DIR" archive --format=tar "$VCPKG_REVISION" \
   .vcpkg-root bootstrap-vcpkg.sh scripts triplets \
-  ports/abseil ports/s2geometry ports/openssl \
+  ports/abseil ports/s2geometry \
   ports/vcpkg-cmake ports/vcpkg-cmake-config ports/vcpkg-cmake-get-vars \
   >"${TEMP_DIR}/vcpkg.tar"
 tar -xf "${TEMP_DIR}/vcpkg.tar" -C "${TEMP_DIR}/vcpkg"
 rm "${TEMP_DIR}/vcpkg.tar"
 
-if test -x "${SOURCE_DIR}/vcpkg"; then
+tool_release=$(sed -n 's/^VCPKG_TOOL_RELEASE_TAG=//p' \
+  "${TEMP_DIR}/vcpkg/scripts/vcpkg-tool-metadata.txt")
+tool_version=$("${SOURCE_DIR}/vcpkg" version 2>/dev/null || true)
+if test -x "${SOURCE_DIR}/vcpkg" && \
+    echo "$tool_version" | grep -F "$tool_release" >/dev/null; then
   cp "${SOURCE_DIR}/vcpkg" "${TEMP_DIR}/vcpkg/vcpkg"
 else
   "${TEMP_DIR}/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
@@ -63,7 +67,8 @@ for port in abseil s2geometry; do
     cp -R "$source/absl" "$source/CMake" "$source/CMakeLists.txt" \
       "$source/LICENSE" "$source/AUTHORS" "${TEMP_DIR}/${port}/"
   else
-    cp -R "$source/src" "$source/CMakeLists.txt" "$source/Config.cmake.in" "$source/LICENSE" \
+    cp -R "$source/src" "$source/CMakeLists.txt" "$source/Config.cmake.in" \
+      "$source/LICENSE" "$source/NOTICE" \
       "${TEMP_DIR}/${port}/"
   fi
 

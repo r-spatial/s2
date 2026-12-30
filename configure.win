@@ -164,6 +164,7 @@ set -- \
   "-DCMAKE_MAKE_PROGRAM=${MAKE_PATH_CMAKE}" \
   -DCMAKE_BUILD_TYPE=Release \
   "-DR_S2_BUNDLED_DEPS=${USE_BUNDLED_DEPS}" \
+  -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE \
   "-DCMAKE_C_FLAGS_RELEASE=${S2_R_CFLAGS}" \
   "-DCMAKE_CXX_FLAGS_RELEASE=${S2_R_CXXFLAGS}"
 
@@ -174,18 +175,9 @@ if test "${USE_BUNDLED_DEPS}" = OFF; then
     "-DVCPKG_OVERLAY_TRIPLETS=${VCPKG_OVERLAY_TRIPLETS_VALUE}" \
     "-DVCPKG_MANIFEST_MODE=${VCPKG_MANIFEST_MODE_VALUE}"
 else
-  if ! pkg-config --exists openssl; then
-    echo "Bundled builds require OpenSSL from Rtools43 or newer."
-    echo "Use a current Rtools installation, or set VCPKG_ROOT."
-    exit 1
-  fi
-  OPENSSL_PREFIX=`pkg-config --variable=prefix openssl`
-  OPENSSL_PREFIX_CMAKE=`cygpath -m "${OPENSSL_PREFIX}"`
   set -- "$@" \
     "-DCMAKE_C_COMPILER=${S2_R_CC}" \
     "-DCMAKE_CXX_COMPILER=${S2_R_CXX}" \
-    "-DOPENSSL_ROOT_DIR=${OPENSSL_PREFIX_CMAKE}" \
-    -DOPENSSL_USE_STATIC_LIBS=ON \
     -DVCPKG_MANIFEST_MODE=OFF
 fi
 

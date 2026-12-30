@@ -106,7 +106,7 @@ elif test "${SYSTEM_NAME}" = Darwin; then
   fi
 
   if test -n "${BREW}" && prefix=$("${BREW}" --prefix s2geometry 2>/dev/null) && test -d "${prefix}"; then
-    for formula in s2geometry abseil openssl@3; do
+    for formula in s2geometry abseil; do
       if ! prefix=$("${BREW}" --prefix "${formula}" 2>/dev/null) || test ! -d "${prefix}"; then
         echo "Configuration failed because Homebrew ${formula} was not found."
         echo "Install it with: brew install ${formula}"
@@ -114,7 +114,7 @@ elif test "${SYSTEM_NAME}" = Darwin; then
       fi
       CMAKE_PREFIX_PATH_VALUE="${CMAKE_PREFIX_PATH_VALUE:+${CMAKE_PREFIX_PATH_VALUE};}${prefix}"
     done
-    echo "** Configuring s2geography with Homebrew s2geometry, Abseil, and OpenSSL"
+    echo "** Configuring s2geography with Homebrew s2geometry and Abseil"
   else
     USE_BUNDLED_DEPS=ON
   fi
@@ -125,12 +125,6 @@ fi
 if test "${USE_BUNDLED_DEPS}" = ON; then
   echo "** Building bundled Abseil and s2geometry (no downloads)"
   VCPKG_MANIFEST_MODE_VALUE=OFF
-  if test "${SYSTEM_NAME}" = Darwin; then
-    BREW=${BREW:-`command -v brew || true`}
-    if test -n "${BREW}" && prefix=$("${BREW}" --prefix openssl@3 2>/dev/null) && test -d "${prefix}"; then
-      CMAKE_PREFIX_PATH_VALUE="${CMAKE_PREFIX_PATH_VALUE:+${CMAKE_PREFIX_PATH_VALUE};}${prefix}"
-    fi
-  fi
 fi
 
 # Build the CMake argument vector incrementally so paths and user-provided
@@ -140,6 +134,7 @@ set -- \
   -B "${BUILD_DIR}" \
   -DCMAKE_BUILD_TYPE=Release \
   "-DR_S2_BUNDLED_DEPS=${USE_BUNDLED_DEPS}" \
+  -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE \
   "-DCMAKE_C_FLAGS_RELEASE=${CPPFLAGS} ${CFLAGS}" \
   "-DCMAKE_CXX_FLAGS_RELEASE=${CPPFLAGS} ${CXXFLAGS}"
 

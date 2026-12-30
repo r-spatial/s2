@@ -25,7 +25,7 @@ License: Apache License (== 2.0)
 Encoding: UTF-8
 LazyData: true
 Roxygen: list(markdown = TRUE)
-SystemRequirements: cmake (>= 3.18), OpenSSL >= 1.0.1
+SystemRequirements: cmake (>= 3.18)
 LinkingTo:
     Rcpp,
     wk

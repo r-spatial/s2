@@ -42,17 +42,18 @@ And the development version from [GitHub](https://github.com/) with:
 remotes::install_github("r-spatial/s2")
 ```
 
-The S2 package requires CMake (>= 3.18) and OpenSSL development headers and
-libraries. Without a vcpkg checkout or Homebrew s2geometry, it builds bundled
+The S2 package requires CMake (>= 3.18). Without a vcpkg checkout or Homebrew
+s2geometry, it builds bundled
 Abseil and s2geometry from committed sources, without downloading anything.
 Install the build requirements with your system package manager:
 
-- Debian/Ubuntu: `apt-get install cmake libssl-dev`
-- Fedora: `dnf install cmake openssl-devel`
-- macOS: `brew install cmake openssl@3`
-- Windows: use Rtools with OpenSSL (included since Rtools43) and CMake on PATH.
+- Debian/Ubuntu: `apt-get install cmake`
+- Fedora: `dnf install cmake`
+- macOS: `brew install cmake`
+- Windows: use Rtools and CMake on PATH.
 
-On macOS, `brew install s2geometry` enables the Homebrew build instead. Set
+On macOS, `brew install s2geometry` enables the Homebrew build instead
+(S2 0.14 or newer is required). Set
 `S2_FORCE_BUNDLED=true` to use the bundled sources explicitly.
 
 Alternatively, point `VCPKG_ROOT` to a bootstrapped

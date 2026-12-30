@@ -32,7 +32,9 @@ S2_FORCE_BUNDLED=true R CMD check --no-manual s2_*.tar.gz
 
 Package installation uses CMake to build and install Abseil and S2 into a
 private build prefix. Their exported CMake targets provide the transitive
-compiler and linker flags. OpenSSL comes from the host (Rtools on Windows).
+compiler and linker flags. S2 0.14 uses its own arbitrary-precision arithmetic
+and does not require OpenSSL. The package explicitly disables OpenSSL discovery
+in all CMake builds, including the vendored s2geography build.
 `CMAKE_BUILD_PARALLEL_LEVEL` controls dependency build parallelism. The private
 prefix is removed after linking the R package, along with the other CMake
 build outputs.

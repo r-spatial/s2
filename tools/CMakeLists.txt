@@ -13,9 +13,16 @@ if(R_S2_BUNDLED_DEPS)
 endif()
 
 find_package(s2 CONFIG REQUIRED)
-# Import OpenSSL here so its headers are available when generating R's flags.
-# Targets found only in the s2geography subdirectory are not visible here.
-find_package(OpenSSL REQUIRED)
+# Some S2 0.14 packages still report 0.12 in their CMake metadata. Its new
+# Bignum header distinguishes those from versions that depend on OpenSSL.
+if(NOT s2_VERSION VERSION_GREATER_EQUAL 0.14)
+  get_target_property(R_S2_CHECK_INCLUDE_DIRS s2::s2 INTERFACE_INCLUDE_DIRECTORIES)
+  find_file(R_S2_BIGNUM_HEADER s2/util/math/exactfloat/bignum.h
+            PATHS ${R_S2_CHECK_INCLUDE_DIRS} NO_DEFAULT_PATH)
+  if(NOT R_S2_BIGNUM_HEADER)
+    message(FATAL_ERROR "S2 0.14 or newer is required. Update s2geometry or use the bundled sources.")
+  endif()
+endif()
 
 # Use the package-owned bundles for both s2geography and the R/C++ sources.
 # Their generated headers contain the package-specific C symbol namespaces.
@@ -35,6 +42,7 @@ install(TARGETS nanoarrow geoarrow EXPORT s2geography-targets)
 
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build static libraries" FORCE)
 set(S2GEOGRAPHY_S2_SOURCE SYSTEM CACHE STRING "Use the package's S2 dependency" FORCE)
+set(S2GEOGRAPHY_USE_OPENSSL OFF CACHE BOOL "S2 0.14 does not use OpenSSL" FORCE)
 add_subdirectory(vendor/s2geography s2geography EXCLUDE_FROM_ALL)
 
 # Keep configure's archive path stable when building upstream as a subdirectory.
@@ -43,16 +51,6 @@ set_target_properties(s2geography PROPERTIES
 # Link nanoarrow directly so its objects are included in libs2geography.a even
 # when upstream reaches it through the GeoArrow target's usage requirements.
 target_link_libraries(s2geography PRIVATE nanoarrow::nanoarrow)
-if(WIN32 AND R_S2_BUNDLED_DEPS)
-  # Rtools ships static OpenSSL. Its pkg-config metadata records the complete
-  # dependency list, including zlib and Windows system libraries that older
-  # FindOpenSSL modules do not attach to the imported targets.
-  find_package(PkgConfig REQUIRED)
-  pkg_check_modules(R_S2_OPENSSL REQUIRED openssl)
-  target_link_directories(s2geography PUBLIC ${R_S2_OPENSSL_STATIC_LIBRARY_DIRS})
-  target_link_libraries(s2geography PUBLIC ${R_S2_OPENSSL_STATIC_LIBRARIES}
-                        ${R_S2_OPENSSL_STATIC_LDFLAGS_OTHER})
-endif()
 # Share the package-owned GeoArrow ABI definitions with upstream's standalone
 # ABI header, regardless of the include order within upstream sources.
 target_compile_options(s2geography PRIVATE
@@ -63,10 +61,6 @@ target_compile_options(s2geography PRIVATE
 get_target_property(R_S2_INCLUDE_DIRS s2::s2 INTERFACE_INCLUDE_DIRECTORIES)
 get_target_property(R_S2_ABSL_INCLUDE_DIRS absl::base INTERFACE_INCLUDE_DIRECTORIES)
 list(APPEND R_S2_INCLUDE_DIRS ${R_S2_ABSL_INCLUDE_DIRS})
-if(TARGET OpenSSL::SSL)
-  get_target_property(R_S2_SSL_INCLUDE_DIRS OpenSSL::SSL INTERFACE_INCLUDE_DIRECTORIES)
-  list(APPEND R_S2_INCLUDE_DIRS ${R_S2_SSL_INCLUDE_DIRS})
-endif()
 # Explicitly adding an implicit system directory can change GCC's include_next
 # ordering and hide the C standard library headers from the C++ wrappers.
 list(REMOVE_ITEM R_S2_INCLUDE_DIRS ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES})

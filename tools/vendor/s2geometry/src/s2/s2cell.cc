@@ -22,6 +22,7 @@
 #include <cmath>
 #include <new>
 
+#include "absl/base/optimization.h"
 #include "absl/log/absl_check.h"
 #include "s2/util/coding/coder.h"
 #include "s2/r1interval.h"
@@ -42,6 +43,7 @@
 #include "s2/s2metrics.h"
 #include "s2/s2point.h"
 #include "s2/s2predicates.h"
+#include "s2/s2region.h"
 
 using S2::internal::kPosToIJ;
 using S2::internal::kPosToOrientation;
@@ -70,11 +72,14 @@ S2Cell::S2Cell(S2CellId id) {
 
 S2Point S2Cell::GetEdgeRaw(int k) const {
   switch (k & 3) {
-    case 0:  return S2::GetVNorm(face_, uv_[1][0]);   // Bottom
-    case 1:  return S2::GetUNorm(face_, uv_[0][1]);   // Right
-    case 2:  return -S2::GetVNorm(face_, uv_[1][1]);  // Top
-    default: return -S2::GetUNorm(face_, uv_[0][0]);  // Left
+    // clang-format off
+    case 0: return  S2::GetVNorm(face_, uv_[1][0]);  // Bottom
+    case 1: return  S2::GetUNorm(face_, uv_[0][1]);  // Right
+    case 2: return -S2::GetVNorm(face_, uv_[1][1]);  // Top
+    case 3: return -S2::GetUNorm(face_, uv_[0][0]);  // Left
+    // clang-format on
   }
+  ABSL_UNREACHABLE();
 }
 
 bool S2Cell::Subdivide(S2Cell children[4]) const {
@@ -147,7 +152,7 @@ double S2Cell::ExactArea() const {
   return S2::Area(v0, v1, v2) + S2::Area(v0, v2, v3);
 }
 
-S2Cell* S2Cell::Clone() const {
+S2Region* S2Cell::Clone() const {
   return new S2Cell(*this);
 }
 
@@ -233,6 +238,7 @@ S2LatLngRect S2Cell::GetRectBound() const {
 
   S2LatLngRect bound;
   switch (face_) {
+    // clang-format off
     case 0:
       bound = S2LatLngRect(R1Interval(-M_PI_4, M_PI_4),
                            S1Interval(-M_PI_4, M_PI_4));
@@ -253,10 +259,12 @@ S2LatLngRect S2Cell::GetRectBound() const {
       bound = S2LatLngRect(R1Interval(-M_PI_4, M_PI_4),
                            S1Interval(-3*M_PI_4, -M_PI_4));
       break;
-    default:
+    case 5:
       bound = S2LatLngRect(R1Interval(-M_PI_2, -kPoleMinLat),
                            S1Interval::Full());
       break;
+    default: ABSL_UNREACHABLE();
+    // clang-format on
   }
   // Finally, we expand the bound to account for the error when a point P is
   // converted to an S2LatLng to test for containment.  (The bound should be
@@ -269,7 +277,7 @@ S2LatLngRect S2Cell::GetRectBound() const {
 }
 
 void S2Cell::GetCellUnionBound(vector<S2CellId>* cell_ids) const {
-  GetCapBound().GetCellUnionBound(cell_ids);
+  *cell_ids = {id_};
 }
 
 bool S2Cell::MayIntersect(const S2Cell& cell) const {
@@ -302,8 +310,13 @@ bool S2Cell::Contains(const S2Point& p) const {
   //
   // is always true.  To do this, we need to account for the error when
   // converting from (u,v) coordinates to (s,t) coordinates.  At least in the
-  // case of S2_QUADRATIC_PROJECTION, the total error is at most DBL_EPSILON.
-  return uv_.Expanded(DBL_EPSILON).Contains(uv);
+  // case of S2_QUADRATIC_PROJECTION, the total error is at most
+  // (5/3) * DBL_EPSILON.
+  // See
+  // https://github.com/google/s2geometry/issues/463#issuecomment-3488383557.
+  // TODO: Expand explanation here and document error bounds on other
+  // functions.
+  return uv_.Expanded((5/3.) * DBL_EPSILON).Contains(uv);
 }
 
 void S2Cell::Encode(Encoder* const encoder) const {
@@ -497,31 +510,79 @@ S1ChordAngle S2Cell::GetMaxDistance(const S2Point& a, const S2Point& b) const {
   return S1ChordAngle::Straight() - GetDistance(-a, -b);
 }
 
+namespace {
+// Finds the index `ai` of the edge of A that is furthest away from the
+// opposite edge of B in (u,v)-space such that B is in that direction from A.
+// For example, if A is to the left of B, but not above or below it, then the
+// right edge of A is the furthest edge from the opposite edge of B.  If A is
+// both above and to the left of B, then furthest edge will either be the right
+// or bottom edge of A, depending on which has greater uv distance.  Returns -1
+// if A and B intersect (including edge and vertex intersections).  Used by
+// `GetDistance(const S2Cell&)` and `IsDistanceLess(const S2Cell&)` below.
+ABSL_ATTRIBUTE_ALWAYS_INLINE int FindFurthestEdge(const S2Cell& a,
+                                                  const S2Cell& b) {
+  int ai = -1;
+  double max_dist = 0;
+  auto check_edge = [&](double dist, int a_edge) ABSL_ATTRIBUTE_ALWAYS_INLINE {
+    if (dist > max_dist) {
+      max_dist = dist;
+      ai = a_edge;
+    }
+  };
+  R2Rect a_uv = a.GetBoundUV();
+  R2Rect b_uv = b.GetBoundUV();
+  check_edge(a_uv[0][0] - b_uv[0][1], S2Cell::kLeftEdge);
+  check_edge(b_uv[0][0] - a_uv[0][1], S2Cell::kRightEdge);
+  check_edge(a_uv[1][0] - b_uv[1][1], S2Cell::kBottomEdge);
+  check_edge(b_uv[1][0] - a_uv[1][1], S2Cell::kTopEdge);
+  return ai;
+}
+}  // namespace
+
 S1ChordAngle S2Cell::GetDistance(const S2Cell& target) const {
-  // If the cells intersect, the distance is zero.  We use the (u,v) ranges
-  // rather S2CellId::intersects() so that cells that share a partial edge or
-  // corner are considered to intersect.
-  if (face_ == target.face_ && uv_.Intersects(target.uv_)) {
-    return S1ChordAngle::Zero();
+  S1ChordAngle min_dist = S1ChordAngle::Infinity();
+
+  // If cells are on the same face, we can speed up computation by pruning
+  // edge pairs whose cells are not adjacent in UV space.  Instead of 32
+  // vertex-edge pairs, we only need to check four.  Further optimizations
+  // could include handling other faces and identifying when a corner-corner
+  // distance is the minimum distance.
+  // https://github.com/google/s2geometry/issues/467#issuecomment-3579220154
+  if (face_ == target.face_) {
+    int ai = FindFurthestEdge(*this, target);
+    if (ai < 0) {
+      // A and B intersect (including edge and vertex intersections).
+      return S1ChordAngle::Zero();
+    }
+    // Otherwise the minimum distance always occurs between an endpoint of the
+    // edge `ai` and the opposite edge (`ai ^ 2`) of B, or symmetrically, an
+    // endpoint of the opposite edge of B and the edge `ai`.
+    int bi = ai ^ 2;
+    const S2Point va1 = GetVertex(ai);
+    const S2Point va2 = GetVertex(ai + 1);
+    const S2Point vb1 = target.GetVertex(bi);
+    const S2Point vb2 = target.GetVertex(bi + 1);
+    S2::UpdateMinDistance(va1, vb1, vb2, &min_dist);
+    S2::UpdateMinDistance(va2, vb1, vb2, &min_dist);
+    // The endpoints of `[va1, va2]` have been checked by `UpdateMinDistance`,
+    // so we can use `UpdateMinInteriorDistance`, which is faster.
+    S2::UpdateMinInteriorDistance(vb1, va1, va2, &min_dist);
+    S2::UpdateMinInteriorDistance(vb2, va1, va2, &min_dist);
+    return min_dist;
   }
 
   // Otherwise, the minimum distance always occurs between a vertex of one
   // cell and an edge of the other cell (including the edge endpoints).  This
   // represents a total of 32 possible (vertex, edge) pairs.
-  //
-  // TODO(ericv): This could be optimized to be at least 5x faster by pruning
-  // the set of possible closest vertex/edge pairs using the faces and (u,v)
-  // ranges of both cells.
   S2Point va[4], vb[4];
   for (int i = 0; i < 4; ++i) {
     va[i] = GetVertex(i);
     vb[i] = target.GetVertex(i);
   }
-  S1ChordAngle min_dist = S1ChordAngle::Infinity();
   for (int i = 0; i < 4; ++i) {
     for (int j = 0; j < 4; ++j) {
       S2::UpdateMinDistance(va[i], vb[j], vb[(j + 1) & 3], &min_dist);
-      S2::UpdateMinDistance(vb[i], va[j], va[(j + 1) & 3], &min_dist);
+      S2::UpdateMinInteriorDistance(vb[i], va[j], va[(j + 1) & 3], &min_dist);
     }
   }
   return min_dist;
@@ -549,8 +610,8 @@ S1ChordAngle S2Cell::GetMaxDistance(const S2Cell& target) const {
   // cell and an edge of the other cell (including the edge endpoints).  This
   // represents a total of 32 possible (vertex, edge) pairs.
   //
-  // TODO(user): When the maximum distance is at most Pi/2, the maximum is
-  // always attained between a pair of vertices, and this could be made much
+  // TODO: b/284470618 - When the maximum distance is at most Pi/2, the maximum
+  // is always attained between a pair of vertices, and this could be made much
   // faster by testing each vertex pair once rather than the current 4 times.
   S2Point va[4], vb[4];
   for (int i = 0; i < 4; ++i) {
@@ -568,8 +629,54 @@ S1ChordAngle S2Cell::GetMaxDistance(const S2Cell& target) const {
 }
 
 bool S2Cell::IsDistanceLess(const S2Cell& target, S1ChordAngle limit) const {
-  // TODO: b/284470618 - Use more efficient implementation
-  return GetDistance(target) < limit;
+  // Implementation of this function is similar to `GetDistance(target)`, but
+  // instead of returning the distance, we return true if the distance is less
+  // than the limit, and we can exit early if the limit or distance is zero.
+
+  // It's silly to call this with a zero limit, and in practice, no one does.
+  // One comparison and a well-predicted branch avoids some complexity below.
+  if (ABSL_PREDICT_FALSE(limit <= S1ChordAngle::Zero())) {
+    return false;
+  }
+
+  if (face_ == target.face_) {
+    // See `GetDistance(const S2Cell&)` for comments on the implementation.
+    int ai = FindFurthestEdge(*this, target);
+    if (ai < 0) {
+      return true;
+    }
+    int bi = ai ^ 2;
+    const S2Point va1 = GetVertex(ai);
+    const S2Point va2 = GetVertex(ai + 1);
+    const S2Point vb1 = target.GetVertex(bi);
+    const S2Point vb2 = target.GetVertex(bi + 1);
+    // Note we don't need to check `dist`, if `UpdateMinDistance` returns
+    // `true`, the distance was updated, so is less than `limit`.
+    S1ChordAngle dist = limit;
+    return S2::UpdateMinDistance(va1, vb1, vb2, &dist) ||
+           S2::UpdateMinDistance(va2, vb1, vb2, &dist) ||
+           S2::UpdateMinInteriorDistance(vb1, va1, va2, &dist) ||
+           S2::UpdateMinInteriorDistance(vb2, va1, va2, &dist);
+  }
+
+  // Otherwise, the minimum distance always occurs between a vertex of one
+  // cell and an edge of the other cell (including the edge endpoints).  This
+  // represents a total of 32 possible (vertex, edge) pairs.
+  S2Point va[4], vb[4];
+  for (int i = 0; i < 4; ++i) {
+    va[i] = GetVertex(i);
+    vb[i] = target.GetVertex(i);
+  }
+  S1ChordAngle dist = limit;
+  for (int i = 0; i < 4; ++i) {
+    for (int j = 0; j < 4; ++j) {
+      if (S2::UpdateMinDistance(va[i], vb[j], vb[(j + 1) & 3], &dist) ||
+          S2::UpdateMinInteriorDistance(vb[i], va[j], va[(j + 1) & 3], &dist)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 bool S2Cell::IsDistanceLessOrEqual(const S2Cell& target,

@@ -4,7 +4,7 @@
 set -eu
 
 S2GEOGRAPHY_REPOSITORY=https://github.com/paleolimbot/s2geography.git
-S2GEOGRAPHY_REVISION=cd2a819da083c388d35888fdbecbe5ff92f98188
+S2GEOGRAPHY_REVISION=63357a714f9450cc573268593bba737e4a14e58e
 
 PACKAGE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 VENDOR_DIR="${PACKAGE_DIR}/tools/vendor/s2geography"

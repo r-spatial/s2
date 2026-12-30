@@ -24,6 +24,11 @@
 #include <cstdint>
 #include <type_traits>
 
+#if defined(_MSC_VER)
+// /Zc:cmath ignores _USE_MATH_DEFINES; this header exposes the constants.
+#include <corecrt_math_defines.h>
+#endif
+
 // Returns the sign of x:
 //   -1 if x < 0,
 //   +1 if x > 0,
