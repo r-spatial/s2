@@ -184,13 +184,7 @@ if test ! -s "${LINK_FLAGS_FILE}" || test ! -s "${INCLUDE_FLAGS_FILE}"; then
   exit 1
 fi
 
-PKG_LIBS=`sed \
-  -e "s|libs2geography\\.a|${BUILD_DIR}/libs2geography.a|" \
-  -e "s|^vcpkg_installed/|${BUILD_DIR}/vcpkg_installed/|" \
-  -e "s| vcpkg_installed/| ${BUILD_DIR}/vcpkg_installed/|g" \
-  -e "s|^vendor/|${BUILD_DIR}/vendor/|" \
-  -e "s| vendor/| ${BUILD_DIR}/vendor/|g" \
-  "${LINK_FLAGS_FILE}"`
+PKG_LIBS=`cat "${LINK_FLAGS_FILE}"`
 PKG_CFLAGS=`cat "${INCLUDE_FLAGS_FILE}"`
 
 if test -z "${PKG_LIBS}"; then

@@ -65,17 +65,21 @@ list(APPEND R_S2_INCLUDE_DIRS ${R_S2_ABSL_INCLUDE_DIRS})
 # ordering and hide the C standard library headers from the C++ wrappers.
 list(REMOVE_ITEM R_S2_INCLUDE_DIRS ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES})
 list(REMOVE_DUPLICATES R_S2_INCLUDE_DIRS)
+set(R_S2_INCLUDE_FLAGS "")
+foreach(dir IN LISTS R_S2_INCLUDE_DIRS)
+  string(APPEND R_S2_INCLUDE_FLAGS " -isystem \"${dir}\"")
+endforeach()
 file(
   GENERATE
   OUTPUT "${CMAKE_BINARY_DIR}/s2_include_flags.txt"
-  CONTENT "-I../tools/vendor -I../tools/vendor/s2geography/src -include ../src/s2-geoarrow-compat.h -D$<JOIN:$<TARGET_PROPERTY:s2geography,INTERFACE_COMPILE_DEFINITIONS>, -D> -isystem $<JOIN:${R_S2_INCLUDE_DIRS}, -isystem >\n")
+  CONTENT "-I../tools/vendor -I../tools/vendor/s2geography/src -include ../src/s2-geoarrow-compat.h -D$<JOIN:$<TARGET_PROPERTY:s2geography,INTERFACE_COMPILE_DEFINITIONS>, -D>${R_S2_INCLUDE_FLAGS}\n")
 
 # Abseil is split into many interdependent libraries whose names change between
 # releases. Record the link interface resolved by CMake instead of duplicating
 # that dependency list in configure. This is the non-MSVC form of the approach
 # used by Apache Sedona's sedona-s2geography crate.
 set(CMAKE_ECHO_LINK_EXECUTABLE
-    "sh -c \"echo <LINK_LIBRARIES> > <TARGET>\"")
+    "sh \"${CMAKE_CURRENT_SOURCE_DIR}/write-link-flags.sh\" <TARGET> <LINK_LIBRARIES>")
 
 if(WIN32)
   # The target below is a synthetic text file rather than an executable, and

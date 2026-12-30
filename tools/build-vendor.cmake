@@ -55,6 +55,10 @@ endif()
 
 r_s2_build_vendor(abseil -DABSL_ENABLE_INSTALL=ON -DABSL_PROPAGATE_CXX_STD=ON
                   -DABSL_BUILD_TESTING=OFF -DABSL_BUILD_TEST_HELPERS=OFF)
-r_s2_build_vendor(s2geometry -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF
+# Package roots from the environment take precedence over CMAKE_PREFIX_PATH.
+# Select the config directories installed by the bundled projects explicitly.
+set(absl_DIR "${R_S2_VENDOR_PREFIX}/lib/cmake/absl")
+set(s2_DIR "${R_S2_VENDOR_PREFIX}/share/s2")
+r_s2_build_vendor(s2geometry "-Dabsl_DIR=${absl_DIR}" -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF
                   -DWITH_PYTHON=OFF -DFETCH_ABSEIL=OFF -DS2_ENABLE_INSTALL=ON)
 list(PREPEND CMAKE_PREFIX_PATH "${R_S2_VENDOR_PREFIX}")
