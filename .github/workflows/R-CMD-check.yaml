@@ -100,7 +100,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: r-vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.VCPKG_REF }}-${{ hashFiles('tools/vcpkg.json', 'tools/vcpkg-triplets/**') }}
+          key: r-vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.config.r }}-${{ env.VCPKG_REF }}-${{ hashFiles('tools/vcpkg.json', 'tools/vcpkg-triplets/**', 'tools/vcpkg-ports/**') }}
 
       - uses: r-lib/actions/setup-pandoc@v2
 

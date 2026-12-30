@@ -1,0 +1,16 @@
+Backport: https://github.com/abseil/abseil-cpp/commit/ddbdebc6c8fd305597fe03a0fc00411cf09801b0
+MinGW does not define O_NONBLOCK.
+
+diff --git a/absl/time/internal/cctz/src/time_zone_info.cc b/absl/time/internal/cctz/src/time_zone_info.cc
+--- a/absl/time/internal/cctz/src/time_zone_info.cc
++++ b/absl/time/internal/cctz/src/time_zone_info.cc
+@@ -414,6 +414,9 @@ inline FilePtr FOpen(const char* path) {
+   // absolute path) would block indefinitely or read unbounded data.
+ #ifndef O_CLOEXEC
+ #define O_CLOEXEC 0
++#endif
++#ifndef O_NONBLOCK
++#define O_NONBLOCK 0
+ #endif
+   const int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+   if (fd >= 0) {

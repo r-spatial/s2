@@ -16,10 +16,13 @@ The script archives committed vcpkg recipes, ignoring local edits, then runs
 `vcpkg install --only-downloads` in a fresh temporary tree. vcpkg verifies the
 upstream archive checksums and applies every patch declared by its ports. Only
 the production sources, upstream CMake build files, and licenses are retained.
-There are no additional edits to the bundled production sources. Each bundle's
-`VENDORED` file records its provenance.
+The generated Abseil overlay in `tools/vcpkg-ports/` backports the upstream
+MinGW `O_NONBLOCK` fix. Both snapshot generation and live vcpkg builds use this
+overlay. Each bundle's `VENDORED` file records its provenance; all source
+patches are declared by the port recipes or this recorded upstream backport.
 
-To update versions, change `VCPKG_REVISION` and the CI `VCPKG_REF` together, run
+To update versions, change `VCPKG_REVISION`, the manifest's `builtin-baseline`,
+and the CI `VCPKG_REF` together, run
 the script, and review the source diff. Re-running at the same revision should
 produce no diff, even if the input checkout has edited recipes or source trees.
 
