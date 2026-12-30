@@ -53,7 +53,9 @@ option(S2GEOGRAPHY_USE_OPENSSL "Link OpenSSL (required by S2 before 0.14)" ON)
 # --- openssl on Apple / Homebrew (dependency via s2geometry) copied from Arrow
 # (copyright The Apache Software Foundation, Apache License, Version 2.0)
 
-if(S2GEOGRAPHY_USE_OPENSSL AND APPLE AND NOT OPENSSL_ROOT_DIR)
+if(S2GEOGRAPHY_USE_OPENSSL
+   AND APPLE
+   AND NOT OPENSSL_ROOT_DIR)
   find_program(BREW_PROG brew)
   if(BREW_PROG)
     execute_process(
@@ -451,8 +453,9 @@ if(S2GEOGRAPHY_BUILD_TESTS)
   target_link_libraries(wkb_test s2geography GTest::gtest_main)
   target_link_libraries(geoarrow_geography_test s2geography GTest::gtest_main)
   target_link_libraries(s2geography_c_test s2geography_c GTest::gtest_main)
-  target_compile_definitions(s2geography_c_test PRIVATE
-    S2GEOGRAPHY_USE_OPENSSL=$<BOOL:${S2GEOGRAPHY_USE_OPENSSL}>)
+  target_compile_definitions(
+    s2geography_c_test
+    PRIVATE S2GEOGRAPHY_USE_OPENSSL=$<BOOL:${S2GEOGRAPHY_USE_OPENSSL}>)
 
   target_include_directories(sedona_udf_internal_test PRIVATE src/vendored)
   target_include_directories(accessors_geog_test PRIVATE src/vendored)
