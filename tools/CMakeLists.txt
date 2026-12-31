@@ -66,9 +66,15 @@ list(APPEND R_S2_INCLUDE_DIRS ${R_S2_ABSL_INCLUDE_DIRS})
 list(REMOVE_ITEM R_S2_INCLUDE_DIRS ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES})
 list(REMOVE_DUPLICATES R_S2_INCLUDE_DIRS)
 set(R_S2_INCLUDE_FLAGS "")
+# Match CMake's include precedence when R compiles the package sources.
+if(R_S2_BUNDLED_DEPS)
+  set(R_S2_INCLUDE_OPTION "-I")
+else()
+  set(R_S2_INCLUDE_OPTION "-isystem")
+endif()
 foreach(dir IN LISTS R_S2_INCLUDE_DIRS)
   string(REPLACE "'" "'\"'\"'" quoted_dir "${dir}")
-  string(APPEND R_S2_INCLUDE_FLAGS " -isystem '${quoted_dir}'")
+  string(APPEND R_S2_INCLUDE_FLAGS " ${R_S2_INCLUDE_OPTION} '${quoted_dir}'")
 endforeach()
 file(
   GENERATE
