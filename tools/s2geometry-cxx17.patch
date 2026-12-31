@@ -54,6 +54,40 @@ index 83b5b3f..b876fc1 100644
                  "Decoder must be trivially destructible");
    std::memset(array, 0, num_decoders * sizeof(Decoder));
  }
+diff --git a/src/s2/util/gtl/compact_array.h b/src/s2/util/gtl/compact_array.h
+index 6bf8028..58dff11 100644
+--- a/src/s2/util/gtl/compact_array.h
++++ b/src/s2/util/gtl/compact_array.h
+@@ -53,7 +53,6 @@
+ #include "absl/base/optimization.h"
+ #include "absl/base/throw_delegate.h"
+ #include "absl/log/absl_check.h"
+-#include "absl/meta/type_traits.h"
+ #include "absl/numeric/bits.h"
+ 
+ #include "s2/base/malloc_extension.h"
+@@ -346,7 +345,7 @@ class compact_array_base {
+     // Destroying elements on shrinking resize isn't a concern, since the
+     // value_type must be trivially destructible.
+     if (n > size() &&
+-        !absl::is_trivially_default_constructible<value_type>::value) {
++        !std::is_trivially_default_constructible<value_type>::value) {
+       // Increasing size would expose unconstructed elements.
+       value_type* new_end = Array() + n;
+       for (value_type* p = Array() + size(); p != new_end; ++p)
+@@ -509,9 +508,9 @@ class compact_array_base {
+     typedef typename std::iterator_traits<Iterator>::iterator_category Cat;
+     range_insert(p, first, last, Cat());
+   }
+-  static_assert(absl::is_trivially_copy_constructible<value_type>::value &&
+-                    absl::is_trivially_copy_assignable<value_type>::value &&
+-                    absl::is_trivially_destructible<value_type>::value,
++  static_assert(std::is_trivially_copy_constructible<value_type>::value &&
++                    std::is_trivially_copy_assignable<value_type>::value &&
++                    std::is_trivially_destructible<value_type>::value,
+                 "Requires trivial copy, assignment, and destructor.");
+ };
+ 
 diff --git a/src/s2/util/math/vector.h b/src/s2/util/math/vector.h
 index 114256f..47c5417 100644
 --- a/src/s2/util/math/vector.h
