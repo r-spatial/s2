@@ -68,27 +68,35 @@
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># install.packages("remotes")</span></span>
 <span><span class="fu">remotes</span><span class="fu">::</span><span class="fu">install_github</span><span class="op">(</span><span class="st">"r-spatial/s2"</span><span class="op">)</span></span></code></pre></div>
-<p>The S2 package requires CMake and s2geometry. On macOS, install Homebrew’s <a href="https://formulae.brew.sh/formula/s2geometry" class="external-link">s2geometry</a> 0.14 or newer:</p>
-<div class="sourceCode" id="cb3"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="ex">brew</span> install cmake s2geometry</span></code></pre></div>
-<p>CMake resolves the Abseil libraries required by Homebrew s2geometry 0.14; OpenSSL is no longer required for that build.</p>
-<p>On Linux or Windows, or to build without Homebrew on macOS, point <code>VCPKG_ROOT</code> to a bootstrapped <a href="https://github.com/microsoft/vcpkg" class="external-link">vcpkg</a> checkout. On Linux and macOS:</p>
-<div class="sourceCode" id="cb4"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="fu">git</span> clone https://github.com/microsoft/vcpkg</span>
-<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="ex">./vcpkg/bootstrap-vcpkg.sh</span> <span class="at">-disableMetrics</span></span>
-<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="va">VCPKG_ROOT</span><span class="op">=</span><span class="st">"</span><span class="va">$(</span><span class="bu">pwd</span><span class="va">)</span><span class="st">/vcpkg"</span> <span class="ex">R</span> CMD INSTALL .</span></code></pre></div>
+<p>The S2 package requires CMake (&gt;= 3.18). Without a vcpkg checkout or Homebrew s2geometry, it builds bundled Abseil and s2geometry from committed sources, without downloading anything. Install the build requirements with your system package manager:</p>
+<ul>
+<li>Debian/Ubuntu: <code>apt-get install cmake</code>
+</li>
+<li>Fedora: <code>dnf install cmake</code>
+</li>
+<li>macOS: <code>brew install cmake</code>
+</li>
+<li>Windows: use Rtools and CMake on PATH.</li>
+</ul>
+<p>On macOS, <code>brew install s2geometry</code> enables the Homebrew build instead (S2 0.14 or newer is required). Set <code>S2_FORCE_BUNDLED=true</code> to use the bundled sources explicitly.</p>
+<p>Alternatively, point <code>VCPKG_ROOT</code> to a bootstrapped <a href="https://github.com/microsoft/vcpkg" class="external-link">vcpkg</a> checkout. On Linux and macOS:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="fu">git</span> clone https://github.com/microsoft/vcpkg</span>
+<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a><span class="ex">./vcpkg/bootstrap-vcpkg.sh</span> <span class="at">-disableMetrics</span></span>
+<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a><span class="va">VCPKG_ROOT</span><span class="op">=</span><span class="st">"</span><span class="va">$(</span><span class="bu">pwd</span><span class="va">)</span><span class="st">/vcpkg"</span> <span class="ex">R</span> CMD INSTALL .</span></code></pre></div>
 <p>On Windows, use PowerShell to bootstrap vcpkg and set <code>VCPKG_ROOT</code>:</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a>git clone https<span class="op">://</span>github<span class="op">.</span><span class="fu">com</span><span class="op">/</span>microsoft<span class="op">/</span>vcpkg</span>
-<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a><span class="op">.</span>\vcpkg\bootstrap-vcpkg<span class="op">.</span><span class="fu">bat</span> <span class="op">-</span>disableMetrics</span>
-<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a><span class="va">$env</span><span class="op">:</span><span class="va">VCPKG_ROOT</span> <span class="op">=</span> <span class="op">(</span><span class="fu">Resolve-Path</span> <span class="op">.</span>\vcpkg<span class="op">).</span><span class="fu">Path</span></span>
-<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a><span class="fu">R</span> CMD INSTALL <span class="op">.</span></span></code></pre></div>
+<div class="sourceCode" id="cb4"><pre class="sourceCode powershell"><code class="sourceCode powershell"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a>git clone https<span class="op">://</span>github<span class="op">.</span><span class="fu">com</span><span class="op">/</span>microsoft<span class="op">/</span>vcpkg</span>
+<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="op">.</span>\vcpkg\bootstrap-vcpkg<span class="op">.</span><span class="fu">bat</span> <span class="op">-</span>disableMetrics</span>
+<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="va">$env</span><span class="op">:</span><span class="va">VCPKG_ROOT</span> <span class="op">=</span> <span class="op">(</span><span class="fu">Resolve-Path</span> <span class="op">.</span>\vcpkg<span class="op">).</span><span class="fu">Path</span></span>
+<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a><span class="fu">R</span> CMD INSTALL <span class="op">.</span></span></code></pre></div>
 <p>The Windows overlay uses Rtools MinGW rather than MSVC so that the dependency libraries use R’s C++ ABI.</p>
 <p>The vcpkg build uses an overlay triplet selected for the host architecture and builds s2geometry and its dependencies with R’s compiler and flags. Set <code>VCPKG_TARGET_TRIPLET</code> to override the automatically selected triplet. The manifest resolves all transitive dependencies required by vcpkg’s s2geometry port.</p>
-<p>Maintainers can update the vendored libraries in <code>tools/vendor/</code> using the <code>tools/vendor-*.sh</code> scripts.</p>
+<p>Maintainers can update the vendored libraries in <code>tools/vendor/</code> using the <code>tools/vendor-*.sh</code> scripts. See <a href="tools/README.html">tools/README.md</a> for the reproducible S2 and Abseil update procedure.</p>
 </div>
 <div class="section level2">
 <h2 id="example">Example<a class="anchor" aria-label="anchor" href="#example"></a>
 </h2>
 <p>The s2 package provides geometry transformers and predicates similar to those found in <a href="https://libgeos.org" class="external-link">GEOS</a>, except instead of assuming a planar geometry, s2’s functions work in latitude and longitude and assume a spherical geometry:</p>
-<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://r-spatial.github.io/s2/">s2</a></span><span class="op">)</span></span>
 <span></span>
 <span><span class="fu"><a href="reference/s2_contains.html">s2_contains</a></span><span class="op">(</span></span>
@@ -99,7 +107,7 @@
 <span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] TRUE</span></span></code></pre></div>
 <p>The <a href="https://r-spatial.github.io/sf/" class="external-link">sf package</a> uses s2 for geographic coordinates by default (this can be confirmed by calling <code>sf::sf_use_s2()</code>). The sf package also supports creating s2 vectors using <code><a href="reference/as_s2_geography.html">as_s2_geography()</a></code>:</p>
-<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://dplyr.tidyverse.org" class="external-link">dplyr</a></span><span class="op">)</span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://r-spatial.github.io/sf/" class="external-link">sf</a></span><span class="op">)</span></span>
 <span></span>
@@ -124,7 +132,7 @@
 <span><span class="co">#&gt; 10 Stokes      POLYGON ((-80.0240555 36.5450249, -80.0480957 36.5471344, -80.43…</span></span>
 <span><span class="co">#&gt; # ℹ 90 more rows</span></span></code></pre></div>
 <p>Use accessors to extract information about geometries:</p>
-<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">nc_s2</span> <span class="op"><a href="https://magrittr.tidyverse.org/reference/pipe.html" class="external-link">%&gt;%</a></span></span>
 <span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/mutate.html" class="external-link">mutate</a></span><span class="op">(</span></span>
 <span>    area <span class="op">=</span> <span class="fu"><a href="reference/s2_is_collection.html">s2_area</a></span><span class="op">(</span><span class="va">geometry</span><span class="op">)</span>,</span>
@@ -145,7 +153,7 @@
 <span><span class="co">#&gt; 10 Stokes      POLYGON ((-80.0240555 36.5450249, -80.0480957 3… 1.23e9   140583.</span></span>
 <span><span class="co">#&gt; # ℹ 90 more rows</span></span></code></pre></div>
 <p>Use predicates to subset vectors:</p>
-<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">nc_s2</span> <span class="op"><a href="https://magrittr.tidyverse.org/reference/pipe.html" class="external-link">%&gt;%</a></span></span>
 <span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/filter.html" class="external-link">filter</a></span><span class="op">(</span><span class="fu"><a href="reference/s2_contains.html">s2_contains</a></span><span class="op">(</span><span class="va">geometry</span>, <span class="st">"POINT (-80.9313 35.6196)"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; # A tibble: 1 × 2</span></span>
@@ -153,7 +161,7 @@
 <span><span class="co">#&gt;   &lt;chr&gt;   &lt;s2_geography&gt;                                                        </span></span>
 <span><span class="co">#&gt; 1 Catawba POLYGON ((-80.9312744 35.6195908, -81.0035782 35.6970558, -81.0547791…</span></span></code></pre></div>
 <p>Use transformers to create new geometries:</p>
-<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">nc_s2</span> <span class="op"><a href="https://magrittr.tidyverse.org/reference/pipe.html" class="external-link">%&gt;%</a></span></span>
 <span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/mutate.html" class="external-link">mutate</a></span><span class="op">(</span>geometry <span class="op">=</span> <span class="fu"><a href="reference/s2_boundary.html">s2_boundary</a></span><span class="op">(</span><span class="va">geometry</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; # A tibble: 100 × 2</span></span>
@@ -171,7 +179,7 @@
 <span><span class="co">#&gt; 10 Stokes      LINESTRING (-80.0240555 36.5450249, -80.0480957 36.5471344, -80.…</span></span>
 <span><span class="co">#&gt; # ℹ 90 more rows</span></span></code></pre></div>
 <p>Finally, use the WKB or WKT exporters to export to sf or some other package:</p>
-<div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb10"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">nc_s2</span> <span class="op"><a href="https://magrittr.tidyverse.org/reference/pipe.html" class="external-link">%&gt;%</a></span></span>
 <span>  <span class="fu"><a href="https://dplyr.tidyverse.org/reference/mutate.html" class="external-link">mutate</a></span><span class="op">(</span>geometry <span class="op">=</span> <span class="fu">st_as_sfc</span><span class="op">(</span><span class="fu"><a href="reference/s2_geog_point.html">s2_as_binary</a></span><span class="op">(</span><span class="va">geometry</span><span class="op">)</span><span class="op">)</span><span class="op">)</span> <span class="op"><a href="https://magrittr.tidyverse.org/reference/pipe.html" class="external-link">%&gt;%</a></span></span>
 <span>  <span class="fu">st_as_sf</span><span class="op">(</span><span class="op">)</span></span>

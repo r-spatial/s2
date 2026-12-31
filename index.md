@@ -32,19 +32,21 @@ And the development version from [GitHub](https://github.com/) with:
 remotes::install_github("r-spatial/s2")
 ```
 
-The S2 package requires CMake and s2geometry. On macOS, install
-Homebrew’s [s2geometry](https://formulae.brew.sh/formula/s2geometry)
-0.14 or newer:
+The S2 package requires CMake (\>= 3.18). Without a vcpkg checkout or
+Homebrew s2geometry, it builds bundled Abseil and s2geometry from
+committed sources, without downloading anything. Install the build
+requirements with your system package manager:
 
-``` sh
-brew install cmake s2geometry
-```
+- Debian/Ubuntu: `apt-get install cmake`
+- Fedora: `dnf install cmake`
+- macOS: `brew install cmake`
+- Windows: use Rtools and CMake on PATH.
 
-CMake resolves the Abseil libraries required by Homebrew s2geometry
-0.14; OpenSSL is no longer required for that build.
+On macOS, `brew install s2geometry` enables the Homebrew build instead
+(S2 0.14 or newer is required). Set `S2_FORCE_BUNDLED=true` to use the
+bundled sources explicitly.
 
-On Linux or Windows, or to build without Homebrew on macOS, point
-`VCPKG_ROOT` to a bootstrapped
+Alternatively, point `VCPKG_ROOT` to a bootstrapped
 [vcpkg](https://github.com/microsoft/vcpkg) checkout. On Linux and
 macOS:
 
@@ -73,7 +75,9 @@ automatically selected triplet. The manifest resolves all transitive
 dependencies required by vcpkg’s s2geometry port.
 
 Maintainers can update the vendored libraries in `tools/vendor/` using
-the `tools/vendor-*.sh` scripts.
+the `tools/vendor-*.sh` scripts. See
+[tools/README.md](https://r-spatial.github.io/s2/tools/README.md) for
+the reproducible S2 and Abseil update procedure.
 
 ## Example
 

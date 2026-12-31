@@ -38,7 +38,9 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="1.1.13" id="s2-1113">s2 1.1.13<a class="anchor" aria-label="anchor" href="#s2-1113"></a></h2><p class="text-muted">CRAN release: 2026-09-28</p>
-<ul><li><p>Vendor s2geography, GeoArrow, and nanoarrow with independent update scripts, keeping the R-specific wk constructor adapter in this package.</p></li>
+<ul><li><p>Use S2 0.14 and remove the OpenSSL build dependency.</p></li>
+<li><p>Build bundled Abseil and s2geometry when vcpkg and Homebrew s2geometry are unavailable. Source snapshots and patches are reproducibly generated from pinned vcpkg ports; package installation does not download dependencies.</p></li>
+<li><p>Vendor s2geography, GeoArrow, and nanoarrow with independent update scripts, keeping the R-specific wk constructor adapter in this package.</p></li>
 <li><p>Added <code><a href="../reference/s2_boundary.html">s2_buffer_arcs()</a></code> to compute buffers as discretized geodesic arcs rather than following S2 cell boundaries (as <code><a href="../reference/s2_boundary.html">s2_buffer_cells()</a></code> does). The buffer radius can be positive (expand) or negative (contract), and the approximation of the arcs can be controlled with <code>error_fraction</code>, while <code>end_cap_style</code> and <code>polyline_side</code> control the treatment of polylines.</p></li>
 <li><p>Fix MacOS build; <a href="https://github.com/r-spatial/s2/issues/306" class="external-link">#306</a></p></li>
 <li><p>Fix Abseil usage; <a href="https://github.com/r-spatial/s2/issues/305" class="external-link">#305</a></p></li>

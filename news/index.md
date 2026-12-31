@@ -4,6 +4,13 @@
 
 CRAN release: 2026-09-28
 
+- Use S2 0.14 and remove the OpenSSL build dependency.
+
+- Build bundled Abseil and s2geometry when vcpkg and Homebrew s2geometry
+  are unavailable. Source snapshots and patches are reproducibly
+  generated from pinned vcpkg ports; package installation does not
+  download dependencies.
+
 - Vendor s2geography, GeoArrow, and nanoarrow with independent update
   scripts, keeping the R-specific wk constructor adapter in this
   package.
