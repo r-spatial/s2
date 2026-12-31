@@ -1,7 +1,7 @@
 PKG_CXXFLAGS = -pthread
 
 # Match the standard used for the bundled libraries and vcpkg dependencies.
-CXX_STD = CXX17
+CXX_STD = CXX20
 
 OBJECTS = cpp-compat.o \
      s2-altrep.o \

@@ -19,7 +19,7 @@ string(REPLACE ";" "\\;" R_S2_VENDOR_PREFIX_PATH
 list(APPEND R_S2_VENDOR_ARGS "-DCMAKE_PREFIX_PATH=${R_S2_VENDOR_PREFIX_PATH}")
 
 # Keep R's compiler, flags, C++ standard, and macOS deployment settings in every
-# dependency build. Compiler commands can contain arguments (e.g. -std=gnu++17).
+# dependency build. Compiler commands can contain arguments (e.g. -std=gnu++20).
 foreach(var IN ITEMS
     CMAKE_C_COMPILER CMAKE_C_COMPILER_ARG1 CMAKE_C_FLAGS CMAKE_C_FLAGS_RELEASE
     CMAKE_CXX_COMPILER CMAKE_CXX_COMPILER_ARG1 CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_RELEASE

@@ -52,10 +52,10 @@ OVERLAY_TRIPLETS_CMAKE=`cygpath -m "${OVERLAY_TRIPLETS_POSIX}"`
 OVERLAY_PORTS_CMAKE=`cygpath -m "$(pwd)/tools/vcpkg-ports"`
 
 CC=`"${R_EXECUTABLE}" CMD config CC`
-CXX="`"${R_EXECUTABLE}" CMD config CXX17` `"${R_EXECUTABLE}" CMD config CXX17STD`"
+CXX="`"${R_EXECUTABLE}" CMD config CXX20` `"${R_EXECUTABLE}" CMD config CXX20STD`"
 CPPFLAGS=`"${R_EXECUTABLE}" CMD config CPPFLAGS`
 CFLAGS=`"${R_EXECUTABLE}" CMD config CFLAGS`
-CXXFLAGS=`"${R_EXECUTABLE}" CMD config CXX17FLAGS`
+CXXFLAGS=`"${R_EXECUTABLE}" CMD config CXX20FLAGS`
 LDFLAGS=`"${R_EXECUTABLE}" CMD config LDFLAGS`
 
 # R's CC and CXX values may contain command-line arguments. CMake's compiler

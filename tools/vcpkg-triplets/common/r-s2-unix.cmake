@@ -1,6 +1,7 @@
 set(VCPKG_CRT_LINKAGE dynamic)
 set(VCPKG_LIBRARY_LINKAGE static)
 set(VCPKG_BUILD_TYPE release)
+set(VCPKG_CMAKE_CONFIGURE_OPTIONS -DCMAKE_CXX_STANDARD=20 -DCMAKE_CXX_STANDARD_REQUIRED=ON)
 
 # Build vcpkg dependencies with the same toolchain and flags as R. Listing
 # these as passthrough variables also makes them part of vcpkg's ABI hash.

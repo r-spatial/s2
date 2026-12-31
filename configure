@@ -42,10 +42,10 @@ SYSTEM_ARCH=`uname -m`
 # builds. The overlay triplets forward these variables into vcpkg's clean build
 # environment and include them in its binary-cache ABI calculation.
 CC=`"${R_EXECUTABLE}" CMD config CC`
-CXX="`"${R_EXECUTABLE}" CMD config CXX17` `"${R_EXECUTABLE}" CMD config CXX17STD`"
+CXX="`"${R_EXECUTABLE}" CMD config CXX20` `"${R_EXECUTABLE}" CMD config CXX20STD`"
 CPPFLAGS=`"${R_EXECUTABLE}" CMD config CPPFLAGS`
 CFLAGS=`"${R_EXECUTABLE}" CMD config CFLAGS`
-CXXFLAGS=`"${R_EXECUTABLE}" CMD config CXX17FLAGS`
+CXXFLAGS=`"${R_EXECUTABLE}" CMD config CXX20FLAGS`
 LDFLAGS=`"${R_EXECUTABLE}" CMD config LDFLAGS`
 export CC CXX CPPFLAGS CFLAGS CXXFLAGS LDFLAGS
 
