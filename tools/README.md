@@ -10,7 +10,7 @@ tools/vendor-s2geometry.sh /path/to/bootstrapped/vcpkg
 The checkout must contain the `VCPKG_REVISION` commit named in the script.
 Without an argument (or `VCPKG_ROOT`), the script fetches that commit and
 bootstraps a temporary vcpkg checkout. `VCPKG_DOWNLOADS` can point to a download
-cache. Git, CMake, and a Unix shell are needed only for regeneration.
+cache. Git, CMake, patch, and a Unix shell are needed only for regeneration.
 
 The script archives committed vcpkg recipes, ignoring local edits, then runs
 `vcpkg install --only-downloads` in a fresh temporary tree. vcpkg verifies the
@@ -18,8 +18,9 @@ upstream archive checksums and applies every patch declared by its ports. Only
 the production sources, upstream CMake build files, and licenses are retained.
 The generated Abseil overlay in `tools/vcpkg-ports/` backports the upstream
 MinGW `O_NONBLOCK` fix. Both snapshot generation and live vcpkg builds use this
-overlay. Each bundle's `VENDORED` file records its provenance; all source
-patches are declared by the port recipes or this recorded upstream backport.
+overlay. The bundled S2 snapshot also applies `tools/s2geometry-cxx17.patch`
+to use standard C++17 types in its headers. Each bundle’s `VENDORED` file
+records its provenance.
 
 To update versions, change `VCPKG_REVISION`, the manifest's `builtin-baseline`,
 and the CI `VCPKG_REF` together, run

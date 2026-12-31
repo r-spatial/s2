@@ -1,0 +1,123 @@
+diff --git a/src/s2/internal/s2meta.h b/src/s2/internal/s2meta.h
+index 732b2d9..1e2c62d 100644
+--- a/src/s2/internal/s2meta.h
++++ b/src/s2/internal/s2meta.h
+@@ -18,7 +18,6 @@
+ 
+ #include <type_traits>
+ 
+-#include "absl/meta/type_traits.h"
+ #include "s2/_fp_contract_off.h"  // IWYU pragma: keep
+ 
+ // This file contains functions for meta programming, primarily related to
+@@ -34,7 +33,7 @@
+ namespace s2meta {
+ 
+ template <typename Derived, typename Base>
+-using derived_from = absl::conjunction<
++using derived_from = std::conjunction<
+     std::is_base_of<std::decay_t<Base>, std::decay_t<Derived>>,
+     std::is_convertible<const volatile std::decay_t<Derived>*,
+                         const volatile std::decay_t<Base>*>>;
+diff --git a/src/s2/util/coding/coder.h b/src/s2/util/coding/coder.h
+index 83b5b3f..b876fc1 100644
+--- a/src/s2/util/coding/coder.h
++++ b/src/s2/util/coding/coder.h
+@@ -22,6 +22,7 @@
+ 
+ #include <cstdint>
+ #include <cstring>
++#include <type_traits>
+ #include <utility>
+ 
+ // Avoid adding expensive includes here.
+@@ -29,7 +30,6 @@
+ #include "absl/base/macros.h"
+ #include "absl/base/optimization.h"
+ #include "absl/log/absl_check.h"
+-#include "absl/meta/type_traits.h"
+ #include "absl/numeric/int128.h"
+ #include "absl/strings/string_view.h"
+ 
+@@ -553,11 +553,11 @@ inline void DecoderExtensions::FillArray(Decoder* array, int num_decoders) {
+   // This is an optimization based on the fact that Decoder(nullptr, 0) sets all
+   // structure bytes to 0. This is valid because Decoder is TriviallyCopyable
+   // (https://en.cppreference.com/w/cpp/named_req/TriviallyCopyable).
+-  static_assert(absl::is_trivially_copy_constructible<Decoder>::value,
++  static_assert(std::is_trivially_copy_constructible<Decoder>::value,
+                 "Decoder must be trivially copy-constructible");
+-  static_assert(absl::is_trivially_copy_assignable<Decoder>::value,
++  static_assert(std::is_trivially_copy_assignable<Decoder>::value,
+                 "Decoder must be trivially copy-assignable");
+-  static_assert(absl::is_trivially_destructible<Decoder>::value,
++  static_assert(std::is_trivially_destructible<Decoder>::value,
+                 "Decoder must be trivially destructible");
+   std::memset(array, 0, num_decoders * sizeof(Decoder));
+ }
+diff --git a/src/s2/util/math/vector.h b/src/s2/util/math/vector.h
+index 114256f..47c5417 100644
+--- a/src/s2/util/math/vector.h
++++ b/src/s2/util/math/vector.h
+@@ -30,9 +30,9 @@
+ #include <limits>
+ #include <ostream>
+ #include <type_traits>
++#include <utility>
+ 
+ #include "absl/log/absl_check.h"
+-#include "absl/utility/utility.h"
+ 
+ template <typename T>
+ class Vector2;
+@@ -57,7 +57,7 @@ class BasicVector {
+   typedef typename std::conditional<std::is_integral<T>::value, double, T>::type
+       FloatType;
+ 
+-  using IdxSeqN = typename absl::make_index_sequence<N>;
++  using IdxSeqN = std::make_index_sequence<N>;
+ 
+   template <std::size_t I, typename F, typename... As>
+   static auto Reduce(F f, As*... as) -> decltype(f(as[I]...)) {
+@@ -65,7 +65,7 @@ class BasicVector {
+   }
+ 
+   template <typename R = D, std::size_t... Is, typename F, typename... As>
+-  static R GenerateEach(absl::index_sequence<Is...>, F f, As*... as) {
++  static R GenerateEach(std::index_sequence<Is...>, F f, As*... as) {
+     return R(Reduce<Is>(std::move(f), as...)...);
+   }
+ 
+@@ -312,28 +312,28 @@ class BasicVector {
+   static void Ignore(std::initializer_list<bool>) {}
+ 
+   template <std::size_t... Is>
+-  static T Dot(T sum, const T* a, const T* b, absl::index_sequence<Is...>) {
++  static T Dot(T sum, const T* a, const T* b, std::index_sequence<Is...>) {
+     Ignore({(sum += a[Is] * b[Is], true)...});
+     return sum;
+   }
+ 
+   template <std::size_t... Is>
+-  static void PlusEq(T* a, const T* b, absl::index_sequence<Is...>) {
++  static void PlusEq(T* a, const T* b, std::index_sequence<Is...>) {
+     Ignore({(a[Is] += b[Is], true)...});
+   }
+ 
+   template <std::size_t... Is>
+-  static void MinusEq(T* a, const T* b, absl::index_sequence<Is...>) {
++  static void MinusEq(T* a, const T* b, std::index_sequence<Is...>) {
+     Ignore({(a[Is] -= b[Is], true)...});
+   }
+ 
+   template <std::size_t... Is>
+-  static void MulEq(T* a, T b, absl::index_sequence<Is...>) {
++  static void MulEq(T* a, T b, std::index_sequence<Is...>) {
+     Ignore({(a[Is] *= b, true)...});
+   }
+ 
+   template <std::size_t... Is>
+-  static void DivEq(T* a, T b, absl::index_sequence<Is...>) {
++  static void DivEq(T* a, T b, std::index_sequence<Is...>) {
+     Ignore({(a[Is] /= b, true)...});
+   }
+ };

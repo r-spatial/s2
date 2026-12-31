@@ -104,10 +104,11 @@ for port in abseil s2geometry; do
     cp -R "$source/src" "$source/CMakeLists.txt" "$source/Config.cmake.in" \
       "$source/LICENSE" "$source/NOTICE" \
       "${TEMP_DIR}/${port}/"
+    patch -d "${TEMP_DIR}/${port}" -p1 <"${PACKAGE_DIR}/tools/s2geometry-cxx17.patch"
   fi
 
   # Tests and alternate build systems are not used by the R package. Retain
-  # production files unchanged, including upstream CMake dependency graphs.
+  # the production sources and upstream CMake dependency graphs.
   find "${TEMP_DIR}/${port}" -type f \
     \( -name '*_test.cc' -o -name '*_benchmark.cc' -o -name 'BUILD' \
        -o -name '*.bazel' -o -name '*.bzl' -o -name '.bazelrc' \) \
@@ -121,6 +122,8 @@ Sources include the pinned vcpkg port patches and recorded upstream backports.
 EOF
   if test "$port" = abseil; then
     echo "MinGW upstream backport: ${ABSEIL_MINGW_FIX}" >>"${TEMP_DIR}/${port}/VENDORED"
+  else
+    echo "Local patch: tools/s2geometry-cxx17.patch" >>"${TEMP_DIR}/${port}/VENDORED"
   fi
 done
 

@@ -18,7 +18,6 @@
 
 #include <type_traits>
 
-#include "absl/meta/type_traits.h"
 #include "s2/_fp_contract_off.h"  // IWYU pragma: keep
 
 // This file contains functions for meta programming, primarily related to
@@ -34,7 +33,7 @@
 namespace s2meta {
 
 template <typename Derived, typename Base>
-using derived_from = absl::conjunction<
+using derived_from = std::conjunction<
     std::is_base_of<std::decay_t<Base>, std::decay_t<Derived>>,
     std::is_convertible<const volatile std::decay_t<Derived>*,
                         const volatile std::decay_t<Base>*>>;
