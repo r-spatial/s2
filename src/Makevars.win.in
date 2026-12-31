@@ -1,6 +1,3 @@
-PKG_CPPFLAGS = @cflags@ -DSTRICT_R_HEADERS -DRCPP_NO_MASK_RF_ERROR
-PKG_LIBS = @libs@
-
 # Needed for R 4.2
 CXX_STD = CXX17
 
@@ -26,7 +23,7 @@ all: $(SHLIB) purify
 $(SHLIB): ../tools/build/libs2geography.a
 
 purify: $(SHLIB)
-	@if test -n "@cmake_build@"; then rm -rf "@cmake_build@"; fi
+	@rm -rf ../tools/build
 
 clean:
 	rm -f $(SHLIB) $(OBJECTS)

@@ -175,31 +175,4 @@ if ! "${CMAKE}" --build "${BUILD_DIR}" --config Release \
   exit 1
 fi
 
-LINK_FLAGS_FILE="${BUILD_DIR}/linker_flags.txt"
-INCLUDE_FLAGS_FILE="${BUILD_DIR}/s2_include_flags.txt"
-
-if test ! -s "${LINK_FLAGS_FILE}" || test ! -s "${INCLUDE_FLAGS_FILE}"; then
-  echo "** CMake did not produce the expected compiler and linker flags"
-  cat configure.log
-  exit 1
-fi
-
-PKG_LIBS=`cat "${LINK_FLAGS_FILE}"`
-PKG_CFLAGS=`cat "${INCLUDE_FLAGS_FILE}"`
-
-if test -z "${PKG_LIBS}"; then
-  echo "** CMake produced an empty linker interface"
-  cat configure.log
-  exit 1
-fi
-
-echo "** Using PKG_CPPFLAGS=${PKG_CFLAGS}"
-echo "** Using PKG_LIBS=${PKG_LIBS}"
-
-sed \
-  -e "s|@cflags@|${PKG_CFLAGS}|g" \
-  -e "s|@libs@|${PKG_LIBS}|g" \
-  -e "s|@cmake_build@|${BUILD_DIR}|g" \
-  src/Makevars.in >src/Makevars
-
-exit 0
+sh tools/write-makevars.sh src/Makevars.in >src/Makevars
