@@ -125,6 +125,13 @@ jobs:
           extra-packages: any::rcmdcheck
           needs: check
 
+      - name: Exercise bundled build with a competing Abseil header
+        if: runner.os == 'macOS' && matrix.config.deps == 'bundled'
+        run: |
+          mkdir -p "$RUNNER_TEMP/include/absl/numeric" ~/.R
+          echo '#error "Bundled build picked up external Abseil headers"' > "$RUNNER_TEMP/include/absl/numeric/bits.h"
+          echo "CPPFLAGS += -I$RUNNER_TEMP/include" >> ~/.R/Makevars
+
       - uses: r-lib/actions/check-r-package@v2
         with:
           upload-snapshots: true

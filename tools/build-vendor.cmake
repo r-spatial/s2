@@ -1,6 +1,9 @@
 # Build the committed vcpkg source snapshots using their upstream install and
 # export rules. The private prefix keeps system and bundled Abseil headers and
 # archives together. Nothing is downloaded during package installation.
+# R's CPPFLAGS may add another Abseil with -I. Keep imported headers from
+# the private prefix on the ordinary include path, ahead of those flags.
+set(CMAKE_NO_SYSTEM_FROM_IMPORTED ON)
 set(R_S2_VENDOR_PREFIX "${CMAKE_BINARY_DIR}/vendor/dist")
 set(R_S2_VENDOR_ARGS
     --no-warn-unused-cli
@@ -59,6 +62,7 @@ r_s2_build_vendor(abseil -DABSL_ENABLE_INSTALL=ON -DABSL_PROPAGATE_CXX_STD=ON
 # Select the config directories installed by the bundled projects explicitly.
 set(absl_DIR "${R_S2_VENDOR_PREFIX}/lib/cmake/absl")
 set(s2_DIR "${R_S2_VENDOR_PREFIX}/share/s2")
-r_s2_build_vendor(s2geometry "-Dabsl_DIR=${absl_DIR}" -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF
+r_s2_build_vendor(s2geometry -DCMAKE_NO_SYSTEM_FROM_IMPORTED=ON
+                  "-Dabsl_DIR=${absl_DIR}" -DBUILD_TESTS=OFF -DBUILD_EXAMPLES=OFF
                   -DWITH_PYTHON=OFF -DFETCH_ABSEIL=OFF -DS2_ENABLE_INSTALL=ON)
 list(PREPEND CMAKE_PREFIX_PATH "${R_S2_VENDOR_PREFIX}")
