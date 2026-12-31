@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# Configure the R package against s2geometry from Homebrew or vcpkg. CMake
+# Configure against bundled s2geometry, Homebrew, or vcpkg. CMake
 # resolves S2's transitive dependencies and records the complete link interface
 # for use by R's Makevars.
 
@@ -34,6 +34,7 @@ fi
 
 BUILD_DIR="`pwd`/tools/build"
 OVERLAY_TRIPLETS="`pwd`/tools/vcpkg-triplets"
+OVERLAY_PORTS="`pwd`/tools/vcpkg-ports"
 SYSTEM_NAME=`uname -s`
 SYSTEM_ARCH=`uname -m`
 
@@ -41,10 +42,10 @@ SYSTEM_ARCH=`uname -m`
 # builds. The overlay triplets forward these variables into vcpkg's clean build
 # environment and include them in its binary-cache ABI calculation.
 CC=`"${R_EXECUTABLE}" CMD config CC`
-CXX=`"${R_EXECUTABLE}" CMD config CXX`
+CXX="`"${R_EXECUTABLE}" CMD config CXX17` `"${R_EXECUTABLE}" CMD config CXX17STD`"
 CPPFLAGS=`"${R_EXECUTABLE}" CMD config CPPFLAGS`
 CFLAGS=`"${R_EXECUTABLE}" CMD config CFLAGS`
-CXXFLAGS=`"${R_EXECUTABLE}" CMD config CXXFLAGS`
+CXXFLAGS=`"${R_EXECUTABLE}" CMD config CXX17FLAGS`
 LDFLAGS=`"${R_EXECUTABLE}" CMD config LDFLAGS`
 export CC CXX CPPFLAGS CFLAGS CXXFLAGS LDFLAGS
 
@@ -52,9 +53,13 @@ CMAKE_TOOLCHAIN_FILE_VALUE="${CMAKE_TOOLCHAIN_FILE:-}"
 CMAKE_PREFIX_PATH_VALUE="${CMAKE_PREFIX_PATH:-}"
 VCPKG_TARGET_TRIPLET_VALUE="${VCPKG_TARGET_TRIPLET:-${VCPKG_DEFAULT_TRIPLET:-}}"
 VCPKG_OVERLAY_TRIPLETS_VALUE="${VCPKG_OVERLAY_TRIPLETS:-}"
+VCPKG_OVERLAY_PORTS_VALUE=""
 VCPKG_MANIFEST_MODE_VALUE="${VCPKG_MANIFEST_MODE:-ON}"
+USE_BUNDLED_DEPS=OFF
 
-if test -n "${VCPKG_ROOT:-}"; then
+if test "${S2_FORCE_BUNDLED:-false}" = true; then
+  USE_BUNDLED_DEPS=ON
+elif test -n "${VCPKG_ROOT:-}"; then
   if test ! -f "${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" || \
       test ! -x "${VCPKG_ROOT}/vcpkg"; then
     echo "--------------------------- [ANTICONF] --------------------------------"
@@ -97,31 +102,32 @@ if test -n "${VCPKG_ROOT:-}"; then
   fi
 
   echo "** Configuring s2geography with vcpkg triplet ${VCPKG_TARGET_TRIPLET_VALUE}"
-else
-  if test "${SYSTEM_NAME}" != "Darwin"; then
-    echo "--------------------------- [ANTICONF] --------------------------------"
-    echo "Building on ${SYSTEM_NAME} requires VCPKG_ROOT to point to a"
-    echo "bootstrapped vcpkg checkout."
-    echo "------------------------------------------------------------------------"
-    exit 1
-  fi
-
+  VCPKG_OVERLAY_PORTS_VALUE="${VCPKG_OVERLAY_PORTS:+${VCPKG_OVERLAY_PORTS};}${OVERLAY_PORTS}"
+elif test "${SYSTEM_NAME}" = Darwin; then
   if test -z "${BREW:-}"; then
     BREW=`command -v brew || true`
   fi
 
-  for formula in s2geometry abseil openssl@3; do
-    if test -z "${BREW}" || ! prefix=$("${BREW}" --prefix "${formula}" 2>/dev/null) || test ! -d "${prefix}"; then
-      echo "Configuration failed because Homebrew ${formula} was not found."
-      echo "Install the dependencies with: brew install s2geometry abseil openssl@3"
-      echo "Alternatively, set VCPKG_ROOT to a bootstrapped vcpkg checkout."
-      exit 1
-    fi
+  if test -n "${BREW}" && prefix=$("${BREW}" --prefix s2geometry 2>/dev/null) && test -d "${prefix}"; then
+    for formula in s2geometry abseil; do
+      if ! prefix=$("${BREW}" --prefix "${formula}" 2>/dev/null) || test ! -d "${prefix}"; then
+        echo "Configuration failed because Homebrew ${formula} was not found."
+        echo "Install it with: brew install ${formula}"
+        exit 1
+      fi
+      CMAKE_PREFIX_PATH_VALUE="${CMAKE_PREFIX_PATH_VALUE:+${CMAKE_PREFIX_PATH_VALUE};}${prefix}"
+    done
+    echo "** Configuring s2geography with Homebrew s2geometry and Abseil"
+  else
+    USE_BUNDLED_DEPS=ON
+  fi
+else
+  USE_BUNDLED_DEPS=ON
+fi
 
-    CMAKE_PREFIX_PATH_VALUE="${CMAKE_PREFIX_PATH_VALUE:+${CMAKE_PREFIX_PATH_VALUE};}${prefix}"
-  done
-
-  echo "** Configuring s2geography with Homebrew s2geometry, Abseil, and OpenSSL"
+if test "${USE_BUNDLED_DEPS}" = ON; then
+  echo "** Building bundled Abseil and s2geometry (no downloads)"
+  VCPKG_MANIFEST_MODE_VALUE=OFF
 fi
 
 # Build the CMake argument vector incrementally so paths and user-provided
@@ -129,7 +135,11 @@ fi
 set -- \
   -S tools \
   -B "${BUILD_DIR}" \
-  -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_BUILD_TYPE=Release \
+  "-DR_S2_BUNDLED_DEPS=${USE_BUNDLED_DEPS}" \
+  -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE \
+  "-DCMAKE_C_FLAGS_RELEASE=-DNDEBUG ${CPPFLAGS} ${CFLAGS}" \
+  "-DCMAKE_CXX_FLAGS_RELEASE=-DNDEBUG ${CPPFLAGS} ${CXXFLAGS}"
 
 if test -n "${CMAKE_TOOLCHAIN_FILE_VALUE}"; then
   set -- "$@" "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE_VALUE}"
@@ -143,10 +153,15 @@ fi
 if test -n "${VCPKG_OVERLAY_TRIPLETS_VALUE}"; then
   set -- "$@" "-DVCPKG_OVERLAY_TRIPLETS=${VCPKG_OVERLAY_TRIPLETS_VALUE}"
 fi
+if test -n "${VCPKG_OVERLAY_PORTS_VALUE}"; then
+  set -- "$@" "-DVCPKG_OVERLAY_PORTS=${VCPKG_OVERLAY_PORTS_VALUE}"
+fi
 if test -n "${VCPKG_MANIFEST_MODE_VALUE}"; then
   set -- "$@" "-DVCPKG_MANIFEST_MODE=${VCPKG_MANIFEST_MODE_VALUE}"
 fi
 
+# A failed build may leave a cache for a different dependency provider.
+rm -rf "${BUILD_DIR}"
 if ! "${CMAKE}" "$@" >configure.log 2>&1; then
   echo "** CMake configuration failed"
   cat configure.log
@@ -160,35 +175,4 @@ if ! "${CMAKE}" --build "${BUILD_DIR}" --config Release \
   exit 1
 fi
 
-LINK_FLAGS_FILE="${BUILD_DIR}/linker_flags.txt"
-INCLUDE_FLAGS_FILE="${BUILD_DIR}/s2_include_flags.txt"
-
-if test ! -s "${LINK_FLAGS_FILE}" || test ! -s "${INCLUDE_FLAGS_FILE}"; then
-  echo "** CMake did not produce the expected compiler and linker flags"
-  cat configure.log
-  exit 1
-fi
-
-PKG_LIBS=`sed \
-  -e "s|libs2geography\\.a|${BUILD_DIR}/libs2geography.a|" \
-  -e "s|^vcpkg_installed/|${BUILD_DIR}/vcpkg_installed/|" \
-  -e "s| vcpkg_installed/| ${BUILD_DIR}/vcpkg_installed/|g" \
-  "${LINK_FLAGS_FILE}"`
-PKG_CFLAGS=`cat "${INCLUDE_FLAGS_FILE}"`
-
-if test -z "${PKG_LIBS}"; then
-  echo "** CMake produced an empty linker interface"
-  cat configure.log
-  exit 1
-fi
-
-echo "** Using PKG_CPPFLAGS=${PKG_CFLAGS}"
-echo "** Using PKG_LIBS=${PKG_LIBS}"
-
-sed \
-  -e "s|@cflags@|${PKG_CFLAGS}|g" \
-  -e "s|@libs@|${PKG_LIBS}|g" \
-  -e "s|@cmake_build@|${BUILD_DIR}|g" \
-  src/Makevars.in >src/Makevars
-
-exit 0
+sh tools/write-makevars.sh src/Makevars.in >src/Makevars

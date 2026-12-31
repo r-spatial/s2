@@ -1,7 +1,8 @@
 {
   "name": "r-s2-dependencies",
   "version-string": "0",
+  "builtin-baseline": "a0e2effb820c2cfb0c1073bbf9dba04f72db7faf",
   "dependencies": [
-    "s2geometry"
+    { "name": "s2geometry", "version>=": "0.14.0" }
   ]
 }

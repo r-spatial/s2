@@ -1,6 +1,7 @@
-PKG_CPPFLAGS = @cflags@ -DSTRICT_R_HEADERS -DRCPP_NO_MASK_RF_ERROR
-PKG_LIBS = @libs@
 PKG_CXXFLAGS = -pthread
+
+# Match the standard used for the bundled libraries and vcpkg dependencies.
+CXX_STD = CXX17
 
 OBJECTS = cpp-compat.o \
      s2-altrep.o \
@@ -24,7 +25,7 @@ all: $(SHLIB) purify
 $(SHLIB): ../tools/build/libs2geography.a
 
 purify: $(SHLIB)
-	@if test -n "@cmake_build@"; then rm -rf "@cmake_build@"; fi
+	@rm -rf ../tools/build
 
 clean:
 	rm -f $(SHLIB) $(OBJECTS)

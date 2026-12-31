@@ -8,7 +8,9 @@
 #include "absl/base/config.h"
 #include "geoarrow/geoarrow.h"
 #include "nanoarrow/nanoarrow.h"
+#ifdef S2GEOGRAPHY_USE_OPENSSL
 #include "openssl/opensslv.h"
+#endif
 #include "s2geography/accessors-geog.h"
 #include "s2geography/accessors.h"
 #include "s2geography/build.h"
@@ -666,11 +668,15 @@ const char* S2GeogGeoArrowVersion(void) {
 }
 
 const char* S2GeogOpenSSLVersion(void) {
+#ifdef S2GEOGRAPHY_USE_OPENSSL
   static std::string version = std::string() +
                                std::to_string(OPENSSL_VERSION_MAJOR) + "." +
                                std::to_string(OPENSSL_VERSION_MINOR) + "." +
                                std::to_string(OPENSSL_VERSION_PATCH);
   return version.c_str();
+#else
+  return nullptr;
+#endif
 }
 
 const char* S2GeogS2GeometryVersion(void) {

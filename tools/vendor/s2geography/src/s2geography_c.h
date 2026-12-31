@@ -426,6 +426,7 @@ const char* S2GeogNanoarrowVersion(void);
 const char* S2GeogGeoArrowVersion(void);
 
 /// \brief Get the OpenSSL library version
+/// \return NULL when built with S2GEOGRAPHY_USE_OPENSSL=OFF.
 const char* S2GeogOpenSSLVersion(void);
 
 /// \brief Get the S2Geometry library version

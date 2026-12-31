@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# Configure the R package against s2geometry built by vcpkg with Rtools.
+# Configure against bundled s2geometry or vcpkg with Rtools.
 # vcpkg's standard Windows triplets use MSVC, so this package supplies MinGW
 # overlay triplets that use the same compiler and flags as R.
 
@@ -28,37 +28,34 @@ if test ! -x "${R_EXECUTABLE}"; then
   R_EXECUTABLE="${R_HOME}/bin/R"
 fi
 
-if test -z "${VCPKG_ROOT:-}"; then
-  echo "--------------------------- [ANTICONF] --------------------------------"
-  echo "Building s2 on Windows requires VCPKG_ROOT to point to a"
-  echo "bootstrapped vcpkg checkout."
-  echo "------------------------------------------------------------------------"
-  exit 1
-fi
-
 # Normalize a native Windows or MSYS path before testing or invoking files in
 # the checkout. CMake receives mixed-style paths to avoid backslash escaping.
-VCPKG_ROOT_POSIX=`cygpath -u "${VCPKG_ROOT}"`
-VCPKG_ROOT_CMAKE=`cygpath -m "${VCPKG_ROOT_POSIX}"`
-if test ! -f "${VCPKG_ROOT_POSIX}/scripts/buildsystems/vcpkg.cmake" || \
-    test ! -x "${VCPKG_ROOT_POSIX}/vcpkg.exe"; then
-  echo "--------------------------- [ANTICONF] --------------------------------"
-  echo "VCPKG_ROOT does not point to a bootstrapped vcpkg checkout:"
-  echo "  ${VCPKG_ROOT}"
-  echo "------------------------------------------------------------------------"
-  exit 1
+USE_BUNDLED_DEPS=ON
+if test -n "${VCPKG_ROOT:-}" && test "${S2_FORCE_BUNDLED:-false}" != true; then
+  USE_BUNDLED_DEPS=OFF
+  VCPKG_ROOT_POSIX=`cygpath -u "${VCPKG_ROOT}"`
+  VCPKG_ROOT_CMAKE=`cygpath -m "${VCPKG_ROOT_POSIX}"`
+  if test ! -f "${VCPKG_ROOT_POSIX}/scripts/buildsystems/vcpkg.cmake" || \
+      test ! -x "${VCPKG_ROOT_POSIX}/vcpkg.exe"; then
+    echo "--------------------------- [ANTICONF] --------------------------------"
+    echo "VCPKG_ROOT does not point to a bootstrapped vcpkg checkout:"
+    echo "  ${VCPKG_ROOT}"
+    echo "------------------------------------------------------------------------"
+    exit 1
+  fi
 fi
 
 BUILD_DIR_POSIX="`pwd`/tools/build"
 BUILD_DIR_CMAKE=`cygpath -m "${BUILD_DIR_POSIX}"`
 OVERLAY_TRIPLETS_POSIX="`pwd`/tools/vcpkg-triplets"
 OVERLAY_TRIPLETS_CMAKE=`cygpath -m "${OVERLAY_TRIPLETS_POSIX}"`
+OVERLAY_PORTS_CMAKE=`cygpath -m "$(pwd)/tools/vcpkg-ports"`
 
 CC=`"${R_EXECUTABLE}" CMD config CC`
-CXX=`"${R_EXECUTABLE}" CMD config CXX`
+CXX="`"${R_EXECUTABLE}" CMD config CXX17` `"${R_EXECUTABLE}" CMD config CXX17STD`"
 CPPFLAGS=`"${R_EXECUTABLE}" CMD config CPPFLAGS`
 CFLAGS=`"${R_EXECUTABLE}" CMD config CFLAGS`
-CXXFLAGS=`"${R_EXECUTABLE}" CMD config CXXFLAGS`
+CXXFLAGS=`"${R_EXECUTABLE}" CMD config CXX17FLAGS`
 LDFLAGS=`"${R_EXECUTABLE}" CMD config LDFLAGS`
 
 # R's CC and CXX values may contain command-line arguments. CMake's compiler
@@ -121,36 +118,42 @@ S2_R_LDFLAGS="${LDFLAGS}"
 export CC CXX CPPFLAGS CFLAGS CXXFLAGS LDFLAGS
 export S2_R_CC S2_R_CXX S2_R_CFLAGS S2_R_CXXFLAGS S2_R_LDFLAGS
 
-VCPKG_TARGET_TRIPLET_VALUE="${VCPKG_TARGET_TRIPLET:-${VCPKG_DEFAULT_TRIPLET:-}}"
-if test -z "${VCPKG_TARGET_TRIPLET_VALUE}"; then
-  COMPILER_TARGET=`"${CC_PATH}" -dumpmachine`
-  case "${COMPILER_TARGET}" in
-    aarch64-*|arm64-*)
-      VCPKG_TARGET_TRIPLET_VALUE="r-s2-arm64-mingw-static-release"
-      ;;
-    x86_64-*|amd64-*)
-      VCPKG_TARGET_TRIPLET_VALUE="r-s2-x64-mingw-static-release"
-      ;;
-    *)
-      echo "No default vcpkg triplet for compiler target ${COMPILER_TARGET}."
-      echo "Set VCPKG_TARGET_TRIPLET to an appropriate overlay triplet."
-      exit 1
-      ;;
-  esac
-fi
+if test "${USE_BUNDLED_DEPS}" = OFF; then
+  VCPKG_TARGET_TRIPLET_VALUE="${VCPKG_TARGET_TRIPLET:-${VCPKG_DEFAULT_TRIPLET:-}}"
+  if test -z "${VCPKG_TARGET_TRIPLET_VALUE}"; then
+    COMPILER_TARGET=`"${CC_PATH}" -dumpmachine`
+    case "${COMPILER_TARGET}" in
+      aarch64-*|arm64-*)
+        VCPKG_TARGET_TRIPLET_VALUE="r-s2-arm64-mingw-static-release"
+        ;;
+      x86_64-*|amd64-*)
+        VCPKG_TARGET_TRIPLET_VALUE="r-s2-x64-mingw-static-release"
+        ;;
+      *)
+        echo "No default vcpkg triplet for compiler target ${COMPILER_TARGET}."
+        echo "Set VCPKG_TARGET_TRIPLET to an appropriate overlay triplet."
+        exit 1
+        ;;
+    esac
+  fi
 
-VCPKG_OVERLAY_TRIPLETS_VALUE="${VCPKG_OVERLAY_TRIPLETS:-}"
-if test -n "${VCPKG_OVERLAY_TRIPLETS_VALUE}"; then
-  VCPKG_OVERLAY_TRIPLETS_VALUE="${OVERLAY_TRIPLETS_CMAKE};${VCPKG_OVERLAY_TRIPLETS_VALUE}"
+  VCPKG_OVERLAY_TRIPLETS_VALUE="${VCPKG_OVERLAY_TRIPLETS:-}"
+  if test -n "${VCPKG_OVERLAY_TRIPLETS_VALUE}"; then
+    VCPKG_OVERLAY_TRIPLETS_VALUE="${OVERLAY_TRIPLETS_CMAKE};${VCPKG_OVERLAY_TRIPLETS_VALUE}"
+  else
+    VCPKG_OVERLAY_TRIPLETS_VALUE="${OVERLAY_TRIPLETS_CMAKE}"
+  fi
+
+  CMAKE_TOOLCHAIN_FILE_VALUE="${CMAKE_TOOLCHAIN_FILE:-${VCPKG_ROOT_CMAKE}/scripts/buildsystems/vcpkg.cmake}"
+  VCPKG_OVERLAY_PORTS_VALUE="${VCPKG_OVERLAY_PORTS:+${VCPKG_OVERLAY_PORTS};}${OVERLAY_PORTS_CMAKE}"
+  VCPKG_MANIFEST_MODE_VALUE="${VCPKG_MANIFEST_MODE:-ON}"
+
+  echo "** Configuring s2geography with vcpkg triplet ${VCPKG_TARGET_TRIPLET_VALUE}"
 else
-  VCPKG_OVERLAY_TRIPLETS_VALUE="${OVERLAY_TRIPLETS_CMAKE}"
+  echo "** Building bundled Abseil and s2geometry (no downloads)"
 fi
 
-CMAKE_TOOLCHAIN_FILE_VALUE="${CMAKE_TOOLCHAIN_FILE:-${VCPKG_ROOT_CMAKE}/scripts/buildsystems/vcpkg.cmake}"
 CMAKE_PREFIX_PATH_VALUE="${CMAKE_PREFIX_PATH:-}"
-VCPKG_MANIFEST_MODE_VALUE="${VCPKG_MANIFEST_MODE:-ON}"
-
-echo "** Configuring s2geography with vcpkg triplet ${VCPKG_TARGET_TRIPLET_VALUE}"
 echo "** Using Rtools compilers ${S2_R_CC} and ${S2_R_CXX}"
 echo "** Using Rtools make ${MAKE_PATH_CMAKE} (MAKE='${MAKE_COMMAND}')"
 
@@ -162,15 +165,31 @@ set -- \
   -G "Unix Makefiles" \
   "-DCMAKE_MAKE_PROGRAM=${MAKE_PATH_CMAKE}" \
   -DCMAKE_BUILD_TYPE=Release \
-  "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE_VALUE}" \
-  "-DVCPKG_TARGET_TRIPLET=${VCPKG_TARGET_TRIPLET_VALUE}" \
-  "-DVCPKG_OVERLAY_TRIPLETS=${VCPKG_OVERLAY_TRIPLETS_VALUE}" \
-  "-DVCPKG_MANIFEST_MODE=${VCPKG_MANIFEST_MODE_VALUE}"
+  "-DR_S2_BUNDLED_DEPS=${USE_BUNDLED_DEPS}" \
+  -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE \
+  "-DCMAKE_C_FLAGS_RELEASE=-DNDEBUG ${S2_R_CFLAGS}" \
+  "-DCMAKE_CXX_FLAGS_RELEASE=-DNDEBUG ${S2_R_CXXFLAGS}"
+
+if test "${USE_BUNDLED_DEPS}" = OFF; then
+  set -- "$@" \
+    "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE_VALUE}" \
+    "-DVCPKG_TARGET_TRIPLET=${VCPKG_TARGET_TRIPLET_VALUE}" \
+    "-DVCPKG_OVERLAY_TRIPLETS=${VCPKG_OVERLAY_TRIPLETS_VALUE}" \
+    "-DVCPKG_OVERLAY_PORTS=${VCPKG_OVERLAY_PORTS_VALUE}" \
+    "-DVCPKG_MANIFEST_MODE=${VCPKG_MANIFEST_MODE_VALUE}"
+else
+  set -- "$@" \
+    "-DCMAKE_C_COMPILER=${S2_R_CC}" \
+    "-DCMAKE_CXX_COMPILER=${S2_R_CXX}" \
+    -DVCPKG_MANIFEST_MODE=OFF
+fi
 
 if test -n "${CMAKE_PREFIX_PATH_VALUE}"; then
   set -- "$@" "-DCMAKE_PREFIX_PATH=${CMAKE_PREFIX_PATH_VALUE}"
 fi
 
+# A failed build may leave a cache for a different dependency provider.
+rm -rf "${BUILD_DIR_POSIX}"
 if ! "${CMAKE}" "$@" >configure.log 2>&1; then
   echo "** CMake configuration failed"
   cat configure.log
@@ -184,34 +203,4 @@ if ! "${CMAKE}" --build "${BUILD_DIR_CMAKE}" --config Release \
   exit 1
 fi
 
-LINK_FLAGS_FILE="${BUILD_DIR_POSIX}/linker_flags.txt"
-INCLUDE_FLAGS_FILE="${BUILD_DIR_POSIX}/s2_include_flags.txt"
-if test ! -s "${LINK_FLAGS_FILE}" || test ! -s "${INCLUDE_FLAGS_FILE}"; then
-  echo "** CMake did not produce the expected compiler and linker flags"
-  cat configure.log
-  exit 1
-fi
-
-PKG_LIBS=`sed \
-  -e "s|libs2geography\\.a|${BUILD_DIR_CMAKE}/libs2geography.a|" \
-  -e "s|^vcpkg_installed/|${BUILD_DIR_CMAKE}/vcpkg_installed/|" \
-  -e "s| vcpkg_installed/| ${BUILD_DIR_CMAKE}/vcpkg_installed/|g" \
-  "${LINK_FLAGS_FILE}"`
-PKG_CFLAGS=`cat "${INCLUDE_FLAGS_FILE}"`
-
-if test -z "${PKG_LIBS}"; then
-  echo "** CMake produced an empty linker interface"
-  cat configure.log
-  exit 1
-fi
-
-echo "** Using PKG_CPPFLAGS=${PKG_CFLAGS}"
-echo "** Using PKG_LIBS=${PKG_LIBS}"
-
-sed \
-  -e "s|@cflags@|${PKG_CFLAGS}|g" \
-  -e "s|@libs@|${PKG_LIBS}|g" \
-  -e "s|@cmake_build@|${BUILD_DIR_CMAKE}|g" \
-  src/Makevars.win.in >src/Makevars.win
-
-exit 0
+sh tools/write-makevars.sh src/Makevars.win.in >src/Makevars.win

@@ -11,7 +11,7 @@ name: R-CMD-check
 permissions: read-all
 
 env:
-  VCPKG_REF: 580d480f750618f8affeb77abbb956e6eeaee0ce
+  VCPKG_REF: a0e2effb820c2cfb0c1073bbf9dba04f72db7faf
 
 jobs:
   # Run the Linux smoke test independently of the check matrix
@@ -50,17 +50,25 @@ jobs:
       matrix:
         config:
           - {os: macos-latest,   r: 'release', deps: 'homebrew'}
+          - {os: macos-latest,   r: 'release', deps: 'bundled'}
           - {os: macos-latest,   r: 'release', deps: 'vcpkg'}
           - {os: windows-latest, r: '4.2', deps: 'vcpkg'}
+          - {os: windows-latest, r: '4.2', deps: 'bundled'}
           - {os: windows-latest, r: '4.3', deps: 'vcpkg'}
           - {os: windows-latest, r: 'release', deps: 'vcpkg'}
+          - {os: windows-latest, r: 'release', deps: 'bundled'}
+          - {os: windows-latest, r: '4.3', deps: 'bundled'}
           - {os: ubuntu-latest,   r: 'devel', deps: 'vcpkg', http-user-agent: 'release'}
           - {os: ubuntu-latest,   r: 'release', deps: 'vcpkg'}
+          - {os: ubuntu-latest,   r: 'release', deps: 'bundled'}
+          - {os: ubuntu-latest,   r: 'devel', deps: 'bundled', http-user-agent: 'release'}
           - {os: ubuntu-latest,   r: 'oldrel-1', deps: 'vcpkg'}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
+      S2_FORCE_BUNDLED: ${{ matrix.config.deps == 'bundled' && 'true' || 'false' }}
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
       VCPKG_ROOT: ${{ matrix.config.deps == 'vcpkg' && format('{0}/vcpkg', github.workspace) || '' }}
       VCPKG_DEFAULT_BINARY_CACHE: ${{ matrix.config.deps == 'vcpkg' && format('{0}/vcpkg-bincache', github.workspace) || '' }}
 
@@ -92,7 +100,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: r-vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ env.VCPKG_REF }}-${{ hashFiles('tools/vcpkg.json', 'tools/vcpkg-triplets/**') }}
+          key: r-vcpkg-${{ runner.os }}-${{ runner.arch }}-${{ matrix.config.r }}-${{ env.VCPKG_REF }}-${{ hashFiles('tools/vcpkg.json', 'tools/vcpkg-triplets/**', 'tools/vcpkg-ports/**') }}
 
       - uses: r-lib/actions/setup-pandoc@v2
 

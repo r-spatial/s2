@@ -1,1 +1,2 @@
 tools/vendor/** linguist-vendored=true
+tools/vcpkg-ports/** linguist-vendored=true
