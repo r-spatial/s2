@@ -190,6 +190,39 @@ new_s2_geography <- function(x) {
   x
 }
 
+# The wk methods carry out the vector operation on the underlying list.
+# Restore its serialization method and keep element names and subclasses.
+restore_s2_geography <- function(x) {
+  cls <- class(x)
+  nms <- names(x)
+  attributes(x) <- NULL
+  x <- new_s2_geography(x)
+  class(x) <- cls
+  names(x) <- nms
+  x
+}
+
+#' @export
+c.s2_geography <- function(...) {
+  restore_s2_geography(NextMethod())
+}
+
+#' @export
+`[.s2_geography` <- function(x, i) {
+  restore_s2_geography(NextMethod())
+}
+
+#' @export
+rep.s2_geography <- function(x, ...) {
+  restore_s2_geography(NextMethod())
+}
+
+#' @method rep_len s2_geography
+#' @export
+rep_len.s2_geography <- function(x, length.out) {
+  restore_s2_geography(NextMethod())
+}
+
 #' @export
 is.na.s2_geography <- function(x) {
   cpp_s2_geography_is_na(x)
